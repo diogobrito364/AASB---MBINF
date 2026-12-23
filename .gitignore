@@ -1,0 +1,35 @@
+# Cache e ficheiros compilados do Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+
+# Ambientes virtuais
+.venv/
+venv/
+env/
+
+# Testes e cobertura
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+docs/htmlcov/
+relatorio_testes.html
+
+# Documentação gerada pelo Sphinx
+docs/_build/
+
+# Logs e ficheiros temporários
+*.log
+sphinx-err-*.log
+
+# Editores e sistema operativo
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
