@@ -35,18 +35,7 @@ bioinf_portfolio/
 
 ## Instalação
 
-Com Python 3.12 (ou 3.9+):
-
 ```bash
-# Exemplo com Conda
-conda activate lbinf
-python -m pip install -r requirements.txt
-```
-
-```bash
-# Alternativa com venv (Linux/macOS)
-python -m venv .venv
-source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
@@ -81,12 +70,6 @@ Executar os testes unitários (`pytest`) e gerar o relatório de cobertura em `d
 ```bash
 python -m pytest --cov=bioinf --cov-context=test --cov-report=term-missing
 python -m coverage html --show-contexts -d docs/htmlcov
-```
-
-Validar os exemplos das docstrings (`doctest`):
-
-```bash
-python -m doctest -v bioinf/Sequences.py bioinf/Motifs.py
 ```
 
 ## Análise de Qualidade (Radon)
