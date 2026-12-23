@@ -1,304 +1,332 @@
 import pytest
 from bioinf.Sequences import (
-    BioSequence,
-    NucleotideSequence,
     DNA_SEQ,
     RNA_SEQ,
-    PROTEIN_SEQ
+    PROTEIN_SEQ,
 )
 
-# BIOSEQUENCE CLASS TESTS
+# TESTES DA CLASSE BIOSEQUENCE
+
 
 @pytest.mark.parametrize(
-        "seq_class, raw_seq, expected_seq, seq_type",
-        [
-        (DNA_SEQ, "atcg", "ATCG", "DNA"),            # lowercase DNA normalized to uppercase
-        (RNA_SEQ, "aucg", "AUCG", "RNA"),            # lowercase RNA normalized to uppercase
-        (PROTEIN_SEQ, "mala", "MALA", "Protein"),    # lowercase Protein normalized to uppercase
-        (DNA_SEQ, "", "", "DNA"),                    # empty DNA sequence
-        (RNA_SEQ, "", "", "RNA"),                    # empty RNA sequence
-        (PROTEIN_SEQ, "", "", "Protein"),            # empty Protein sequence
-        ]
-)
-def test_biosequence_basic_methods(seq_class, raw_seq, expected_seq, seq_type):
-    seq = seq_class(raw_seq)
-    assert seq.sequence == expected_seq
-    assert str(seq) == f"{seq_type} sequence: {expected_seq}"
-    assert repr(seq) == f"{seq_class.__name__}('{expected_seq}')"
-    assert len(seq) == len(expected_seq)
-
-@pytest.mark.parametrize(
-    "seq_class, invalid_input, expected_error",
+    "classe_seq, seq_bruta, seq_esperada, tipo_seq",
     [
-        (DNA_SEQ, 1234, TypeError),          # integer input raises TypeError
-        (RNA_SEQ, 3.14, TypeError),          # float input raises TypeError
-        (PROTEIN_SEQ, ["M", "A"], TypeError),# list input raises TypeError
-        (DNA_SEQ, None, TypeError),          # None input raises TypeError
-        (DNA_SEQ, "ATGU", ValueError),       # Uracil ('U') is invalid in DNA
-        (DNA_SEQ, "ATGX", ValueError),       # unknown character in DNA
-        (RNA_SEQ, "ATGC", ValueError),       # Thymine ('T') is invalid in RNA
-        (RNA_SEQ, "AUG1", ValueError),       # numeric character in RNA
-        (PROTEIN_SEQ, "MALB", ValueError),   # non-standard amino acid ('B') in Protein
-        (PROTEIN_SEQ, "MA L", ValueError),   # whitespace character in Protein],
-    ]
+        (DNA_SEQ, "atcg", "ATCG", "DNA"),            # DNA em minúsculas normalizado para maiúsculas
+        (RNA_SEQ, "aucg", "AUCG", "RNA"),            # RNA em minúsculas normalizado para maiúsculas
+        (PROTEIN_SEQ, "mala", "MALA", "Protein"),    # proteína em minúsculas normalizada para maiúsculas
+        (DNA_SEQ, "", "", "DNA"),                    # sequência de DNA vazia
+        (RNA_SEQ, "", "", "RNA"),                    # sequência de RNA vazia
+        (PROTEIN_SEQ, "", "", "Protein"),            # sequência proteica vazia
+    ],
 )
-def test_biosequence_validation_errors(seq_class, invalid_input, expected_error):
-    with pytest.raises(expected_error):
-        seq_class(invalid_input)
+def test_biosequence_metodos_basicos(classe_seq, seq_bruta, seq_esperada, tipo_seq):
+    seq = classe_seq(seq_bruta)
+    assert seq.sequence == seq_esperada
+    assert str(seq) == f"{tipo_seq} sequence: {seq_esperada}"
+    assert repr(seq) == f"{classe_seq.__name__}('{seq_esperada}')"
+    assert len(seq) == len(seq_esperada)
+
 
 @pytest.mark.parametrize(
-    "seq_class, input_seq, expected_counts",
+    "classe_seq, entrada_invalida, erro_esperado",
     [
-        (DNA_SEQ, "AATTTCCCG", {"A": 2, "T": 3, "C": 3, "G": 1}),   # mixed DNA bases
-        (DNA_SEQ, "", {"A": 0, "T": 0, "C": 0, "G": 0}),            # empty DNA sequence
-        (RNA_SEQ, "AAUUUG", {"A": 2, "U": 3, "C": 0, "G": 1}),      # mixed RNA bases with zero count for C
+        (DNA_SEQ, 1234, TypeError),            # inteiro levanta TypeError
+        (RNA_SEQ, 3.14, TypeError),            # float levanta TypeError
+        (PROTEIN_SEQ, ["M", "A"], TypeError),  # lista levanta TypeError
+        (DNA_SEQ, None, TypeError),            # None levanta TypeError
+        (DNA_SEQ, "ATGU", ValueError),         # uracilo ('U') inválido em DNA
+        (DNA_SEQ, "ATGX", ValueError),         # caráter desconhecido em DNA
+        (RNA_SEQ, "ATGC", ValueError),         # timina ('T') inválida em RNA
+        (RNA_SEQ, "AUG1", ValueError),         # caráter numérico em RNA
+        (PROTEIN_SEQ, "MALB", ValueError),     # aminoácido não padrão ('B') em proteína
+        (PROTEIN_SEQ, "MA L", ValueError),     # espaço em branco em proteína
+    ],
+)
+def test_biosequence_erros_validacao(classe_seq, entrada_invalida, erro_esperado):
+    with pytest.raises(erro_esperado):
+        classe_seq(entrada_invalida)
+
+
+@pytest.mark.parametrize(
+    "classe_seq, seq_entrada, contagens_esperadas",
+    [
+        (DNA_SEQ, "AATTTCCCG", {"A": 2, "T": 3, "C": 3, "G": 1}),   # bases mistas de DNA
+        (DNA_SEQ, "", {"A": 0, "T": 0, "C": 0, "G": 0}),            # sequência de DNA vazia
+        (RNA_SEQ, "AAUUUG", {"A": 2, "U": 3, "C": 0, "G": 1}),      # bases mistas de RNA com zero em C
         (PROTEIN_SEQ, "MAAM*", {
             "A": 2, "C": 0, "D": 0, "E": 0, "F": 0, "G": 0, "H": 0,
             "I": 0, "K": 0, "L": 0, "M": 2, "N": 0, "P": 0, "Q": 0,
             "R": 0, "S": 0, "T": 0, "V": 0, "W": 0, "Y": 0, "*": 1,
-        }),                                                         # protein residue counts including stop codon
-    ]
-)
-def test_biosequence_monomer_counts(seq_class, input_seq, expected_counts):
-    assert seq_class(input_seq).monomer_counts() == expected_counts
-
-@pytest.mark.parametrize(
-    "seq_class, input_seq, motif, expected_positions",
-    [
-        (DNA_SEQ, "ATATATA", "ATA", [0, 2, 4]),         # overlapping motif occurrences in DNA
-        (DNA_SEQ, "ATCGATCG", "cg", [2, 6]),            # case-insensitive motif search
-        (RNA_SEQ, "AUAUAU", "UAU", [1, 3]),             # overlapping motif occurrences in RNA
-        (PROTEIN_SEQ, "MALAMALA", "MA", [0, 4]),        # motif occurrences in Protein
-        (DNA_SEQ, "ATCG", "GG", []),                    # motif not present in sequence
-        (DNA_SEQ, "", "A", []),                         # search inside empty sequence
-    ]
-)
-def test_biosequence_find_motif(seq_class, input_seq, motif, expected_positions):
-    positions = seq_class(input_seq).find_motif(motif)
-    assert positions == expected_positions
-
-@pytest.mark.parametrize(
-    "seq_class, invalid_motif, expected_error",
-    [
-        (DNA_SEQ, 123, TypeError),       # non-string motif raises TypeError
-        (DNA_SEQ, "", ValueError),       # empty motif raises ValueError
-        (DNA_SEQ, "ATX", ValueError),    # motif with invalid character for DNA
-        (RNA_SEQ, "ATG", ValueError),    # motif with 'T' is invalid for RNA
-        (PROTEIN_SEQ, "MB", ValueError), # motif with invalid amino acid for Protein
+        }),                                                         # contagem de resíduos incluindo codão stop
     ],
 )
-def test_biosequence_find_motif_errors(seq_class, invalid_motif, expected_error):
-    seq = seq_class("ACGU" if seq_class is RNA_SEQ else "ACGT")
-    with pytest.raises(expected_error):
-        seq.find_motif(invalid_motif)
+def test_biosequence_contagem_monomeros(classe_seq, seq_entrada, contagens_esperadas):
+    assert classe_seq(seq_entrada).monomer_counts() == contagens_esperadas
 
-# NUCLEOTIDE SEQUENCE TESTS (DNA & RNA)
 
 @pytest.mark.parametrize(
-    "seq_class, input_sequence, expected_complement",
+    "classe_seq, seq_entrada, motif, posicoes_esperadas",
     [
-        # DNA cases
-        (DNA_SEQ, "ATGC", "TACG"),   # mixed bases
-        (DNA_SEQ, "AAAA", "TTTT"),   # homopolymer A
-        (DNA_SEQ, "TTTT", "AAAA"),   # homopolymer T
-        (DNA_SEQ, "GCGC", "CGCG"),   # alternating GC
-        (DNA_SEQ, "A", "T"),         # single base A
-        (DNA_SEQ, "T", "A"),         # single base T
-        (DNA_SEQ, "G", "C"),         # single base G
-        (DNA_SEQ, "C", "G"),         # single base C
-        (DNA_SEQ, "", ""),           # empty string
-        (DNA_SEQ, "atgc", "TACG"),   # lowercase
-        (DNA_SEQ, "AtGc", "TACG"),   # mixed case
-        # RNA cases
-        (RNA_SEQ, "AUGC", "UACG"),   # mixed bases
-        (RNA_SEQ, "AAAA", "UUUU"),   # homopolymer A
-        (RNA_SEQ, "UUUU", "AAAA"),   # homopolymer U
-        (RNA_SEQ, "GCGC", "CGCG"),   # alternating GC
-        (RNA_SEQ, "", ""),           # empty string
-        (RNA_SEQ, "augc", "UACG"),   # lowercase
-    ]
-)
-def test_complement(seq_class, input_sequence, expected_complement):
-    assert seq_class(input_sequence).complement() == expected_complement
-
-@pytest.mark.parametrize(
-    "seq_class, input_sequence, expected_reverse_complement",
-    [
-        # DNA cases
-        (DNA_SEQ, "ATGC", "GCAT"),       # mixed bases
-        (DNA_SEQ, "AAAA", "TTTT"),       # homopolymer A
-        (DNA_SEQ, "TTTT", "AAAA"),       # homopolymer T
-        (DNA_SEQ, "GCGC", "GCGC"),       # palindromic alternating GC
-        (DNA_SEQ, "GAATTC", "GAATTC"),   # palindromic restriction site
-        (DNA_SEQ, "A", "T"),             # single base A
-        (DNA_SEQ, "T", "A"),             # single base T
-        (DNA_SEQ, "G", "C"),             # single base G
-        (DNA_SEQ, "C", "G"),             # single base C
-        (DNA_SEQ, "", ""),               # empty string
-        (DNA_SEQ, "atgc", "GCAT"),       # lowercase
-        (DNA_SEQ, "AtGc", "GCAT"),       # mixed case
-        # RNA cases
-        (RNA_SEQ, "AUGC", "GCAU"),       # mixed bases
-        (RNA_SEQ, "AAAA", "UUUU"),       # homopolymer A
-        (RNA_SEQ, "UUUU", "AAAA"),       # homopolymer U
-        (RNA_SEQ, "GCGC", "GCGC"),       # palindromic alternating GC
-        (RNA_SEQ, "AAACCC", "GGGUUU"),   # asymmetric sequence
-        (RNA_SEQ, "", ""),               # empty string
-        (RNA_SEQ, "augc", "GCAU"),       # lowercase
-        (RNA_SEQ, "AuGc", "GCAU"),       # mixed case
+        (DNA_SEQ, "ATATATA", "ATA", [0, 2, 4]),         # ocorrências sobrepostas em DNA
+        (DNA_SEQ, "ATCGATCG", "cg", [2, 6]),            # pesquisa insensível a maiúsculas/minúsculas
+        (RNA_SEQ, "AUAUAU", "UAU", [1, 3]),             # ocorrências sobrepostas em RNA
+        (PROTEIN_SEQ, "MALAMALA", "MA", [0, 4]),        # ocorrências em proteína
+        (DNA_SEQ, "ATCG", "GG", []),                    # motif ausente na sequência
+        (DNA_SEQ, "ATG", "ATGC", []),                   # motif maior do que a sequência
+        (DNA_SEQ, "", "A", []),                         # pesquisa em sequência vazia
     ],
 )
-def test_reverse_complement(seq_class, input_sequence, expected_reverse_complement):
-    assert seq_class(input_sequence).reverse_complement() == expected_reverse_complement
+def test_biosequence_find_motif(classe_seq, seq_entrada, motif, posicoes_esperadas):
+    posicoes = classe_seq(seq_entrada).find_motif(motif)
+    assert posicoes == posicoes_esperadas
+
 
 @pytest.mark.parametrize(
-    "seq_class, input_sequence, expected_gc_content",
+    "classe_seq, motif_invalido, erro_esperado",
     [
-        # DNA cases
-        (DNA_SEQ, "GCGC", 100.0),        # 100% GC content
-        (DNA_SEQ, "ATAT", 0.0),          # 0% GC content
-        (DNA_SEQ, "ATGC", 50.0),         # 50% GC content
-        (DNA_SEQ, "ATGCG", 60.0),        # 60% GC content
-        (DNA_SEQ, "G", 100.0),           # single G base
-        (DNA_SEQ, "A", 0.0),             # single A base
-        (DNA_SEQ, "", 0.0),              # empty string
-        (DNA_SEQ, "atgc", 50.0),         # lowercase
-        (DNA_SEQ, "AtGc", 50.0),         # mixed case
-        # RNA cases
-        (RNA_SEQ, "GCGC", 100.0),        # 100% GC content
-        (RNA_SEQ, "AUAU", 0.0),          # 0% GC content
-        (RNA_SEQ, "AUGC", 50.0),         # 50% GC content
-        (RNA_SEQ, "AUGGCCAUUUAA", 33.33),# rounded percentage (4/12)
-        (RNA_SEQ, "", 0.0),              # empty string
-        (RNA_SEQ, "augc", 50.0),         # lowercase
-        (RNA_SEQ, "AuGc", 50.0),         # mixed case
+        (DNA_SEQ, 123, TypeError),        # motif não string levanta TypeError
+        (DNA_SEQ, "", ValueError),        # motif vazio levanta ValueError
+        (DNA_SEQ, "ATX", ValueError),     # motif com caráter inválido para DNA
+        (RNA_SEQ, "ATG", ValueError),     # motif com 'T' inválido para RNA
+        (PROTEIN_SEQ, "MB", ValueError),  # motif com aminoácido inválido para proteína
     ],
 )
-def test_gc_content(seq_class, input_sequence, expected_gc_content):
-    assert seq_class(input_sequence).gc_content() == expected_gc_content
+def test_biosequence_find_motif_erros(classe_seq, motif_invalido, erro_esperado):
+    seq = classe_seq("ACGU" if classe_seq is RNA_SEQ else "ACGT")
+    with pytest.raises(erro_esperado):
+        seq.find_motif(motif_invalido)
 
-# DNA_SEQ SPECIFIC TESTS
+
+# TESTES DE SEQUÊNCIAS DE NUCLEÓTIDOS (DNA E RNA)
+
 
 @pytest.mark.parametrize(
-    "dna_seq, expected_rna",
+    "classe_seq, seq_entrada, complemento_esperado",
     [
-        ("ATGGCCATT", "AUGGCCAUU"),      # standard transcription (T -> U)
-        ("TTTT", "UUUU"),                # all thymines transcribed to uracils
-        ("atgc", "AUGC"),                # lowercase DNA transcribed to uppercase RNA
-        ("", ""),                        # empty DNA sequence
+        # Casos de DNA
+        (DNA_SEQ, "ATGC", "TACG"),   # bases mistas
+        (DNA_SEQ, "AAAA", "TTTT"),   # homopolímero A
+        (DNA_SEQ, "TTTT", "AAAA"),   # homopolímero T
+        (DNA_SEQ, "GCGC", "CGCG"),   # alternância GC
+        (DNA_SEQ, "A", "T"),         # base única A
+        (DNA_SEQ, "T", "A"),         # base única T
+        (DNA_SEQ, "G", "C"),         # base única G
+        (DNA_SEQ, "C", "G"),         # base única C
+        (DNA_SEQ, "", ""),           # string vazia
+        (DNA_SEQ, "atgc", "TACG"),   # minúsculas
+        (DNA_SEQ, "AtGc", "TACG"),   # maiúsculas e minúsculas mistas
+        # Casos de RNA
+        (RNA_SEQ, "AUGC", "UACG"),   # bases mistas
+        (RNA_SEQ, "AAAA", "UUUU"),   # homopolímero A
+        (RNA_SEQ, "UUUU", "AAAA"),   # homopolímero U
+        (RNA_SEQ, "GCGC", "CGCG"),   # alternância GC
+        (RNA_SEQ, "A", "U"),         # base única A
+        (RNA_SEQ, "U", "A"),         # base única U
+        (RNA_SEQ, "", ""),           # string vazia
+        (RNA_SEQ, "augc", "UACG"),   # minúsculas
     ],
 )
-def test_dna_transcribe(dna_seq, expected_rna):
-    rna = DNA_SEQ(dna_seq).transcribe()
+def test_complemento(classe_seq, seq_entrada, complemento_esperado):
+    assert classe_seq(seq_entrada).complement() == complemento_esperado
+
+
+@pytest.mark.parametrize(
+    "classe_seq, seq_entrada, rev_comp_esperado",
+    [
+        # Casos de DNA
+        (DNA_SEQ, "ATGC", "GCAT"),       # bases mistas
+        (DNA_SEQ, "AAAA", "TTTT"),       # homopolímero A
+        (DNA_SEQ, "TTTT", "AAAA"),       # homopolímero T
+        (DNA_SEQ, "GCGC", "GCGC"),       # alternância GC palindrómica
+        (DNA_SEQ, "GAATTC", "GAATTC"),   # local de restrição EcoRI palindrómico
+        (DNA_SEQ, "A", "T"),             # base única A
+        (DNA_SEQ, "T", "A"),             # base única T
+        (DNA_SEQ, "G", "C"),             # base única G
+        (DNA_SEQ, "C", "G"),             # base única C
+        (DNA_SEQ, "", ""),               # string vazia
+        (DNA_SEQ, "atgc", "GCAT"),       # minúsculas
+        (DNA_SEQ, "AtGc", "GCAT"),       # maiúsculas e minúsculas mistas
+        # Casos de RNA
+        (RNA_SEQ, "AUGC", "GCAU"),       # bases mistas
+        (RNA_SEQ, "AAAA", "UUUU"),       # homopolímero A
+        (RNA_SEQ, "UUUU", "AAAA"),       # homopolímero U
+        (RNA_SEQ, "GCGC", "GCGC"),       # alternância GC palindrómica
+        (RNA_SEQ, "AAACCC", "GGGUUU"),   # sequência assimétrica
+        (RNA_SEQ, "A", "U"),             # base única A
+        (RNA_SEQ, "", ""),               # string vazia
+        (RNA_SEQ, "augc", "GCAU"),       # minúsculas
+        (RNA_SEQ, "AuGc", "GCAU"),       # maiúsculas e minúsculas mistas
+    ],
+)
+def test_complemento_inverso(classe_seq, seq_entrada, rev_comp_esperado):
+    assert classe_seq(seq_entrada).reverse_complement() == rev_comp_esperado
+
+
+@pytest.mark.parametrize(
+    "classe_seq, seq_entrada, gc_esperado",
+    [
+        # Casos de DNA
+        (DNA_SEQ, "GCGC", 100.0),          # 100% de conteúdo GC
+        (DNA_SEQ, "ATAT", 0.0),            # 0% de conteúdo GC
+        (DNA_SEQ, "ATGC", 50.0),           # 50% de conteúdo GC
+        (DNA_SEQ, "ATGCG", 60.0),          # 60% de conteúdo GC
+        (DNA_SEQ, "G", 100.0),             # base única G
+        (DNA_SEQ, "A", 0.0),               # base única A
+        (DNA_SEQ, "", 0.0),                # string vazia
+        (DNA_SEQ, "atgc", 50.0),           # minúsculas
+        (DNA_SEQ, "AtGc", 50.0),           # maiúsculas e minúsculas mistas
+        # Casos de RNA
+        (RNA_SEQ, "GCGC", 100.0),          # 100% de conteúdo GC
+        (RNA_SEQ, "AUAU", 0.0),            # 0% de conteúdo GC
+        (RNA_SEQ, "AUGC", 50.0),           # 50% de conteúdo GC
+        (RNA_SEQ, "AUGGCCAUUUAA", 33.33),  # percentagem arredondada (4/12)
+        (RNA_SEQ, "G", 100.0),             # base única G
+        (RNA_SEQ, "A", 0.0),               # base única A
+        (RNA_SEQ, "", 0.0),                # string vazia
+        (RNA_SEQ, "augc", 50.0),           # minúsculas
+        (RNA_SEQ, "AuGc", 50.0),           # maiúsculas e minúsculas mistas
+    ],
+)
+def test_conteudo_gc(classe_seq, seq_entrada, gc_esperado):
+    assert classe_seq(seq_entrada).gc_content() == gc_esperado
+
+
+# TESTES ESPECÍFICOS DE DNA_SEQ
+
+
+@pytest.mark.parametrize(
+    "seq_dna, rna_esperado",
+    [
+        ("ATGGCCATT", "AUGGCCAUU"),   # transcrição padrão (T -> U)
+        ("TTTT", "UUUU"),             # todas as timinas convertidas em uracilos
+        ("atgc", "AUGC"),             # DNA em minúsculas transcrito para RNA em maiúsculas
+        ("", ""),                     # sequência de DNA vazia
+    ],
+)
+def test_transcrever_dna(seq_dna, rna_esperado):
+    rna = DNA_SEQ(seq_dna).transcribe()
     assert isinstance(rna, RNA_SEQ)
-    assert rna.sequence == expected_rna
+    assert rna.sequence == rna_esperado
+
 
 @pytest.mark.parametrize(
-    "input_seq, expected_codons",
+    "seq_entrada, codoes_esperados",
     [
-        ("ATGGCCATT", ["ATG", "GCC", "ATT"]),  # exact multiple of 3
-        ("ATGGCCAT", ["ATG", "GCC"]),          # 2 trailing bases ignored
-        ("ATGGCCA", ["ATG", "GCC"]),           # 1 trailing base ignored
-        ("ATG", ["ATG"]),                      # single codon
-        ("AT", []),                            # fewer than 3 bases
-        ("", []),                              # empty string
-        ("atggcc", ["ATG", "GCC"]),            # lowercase input
-    ]
-)
-def test_sequence_to_codons(input_seq, expected_codons):
-    assert DNA_SEQ(input_seq).sequence_to_codons() == expected_codons
-
-@pytest.mark.parametrize(
-    "input_seq, expected_aminoacids",
-    [
-        ("ATG", ["M"]),                                       # start codon 
-        ("TAATAGTGA", ["*", "*", "*"]),                       # all 3 stop codons
-        ("TTTTTC", ["F", "F"]),                               # redundancy 
-        ("ATGGCCATTTAA", ["M", "A", "I", "*"]),               # full peptide sequence
-        ("atggccat", ["M", "A"]),                             # lowercase + ignores trailing bases
-        ("", []),                                             # empty sequence
-    ]
-)
-def test_codons_to_aminoacids(input_seq, expected_aminoacids):
-    assert DNA_SEQ(input_seq).codons_to_aminoacids() == expected_aminoacids
-
-@pytest.mark.parametrize(
-    "input_seq, expected_frames",
-    [
-        ("ATGGCCATT",
-            [
-            ["M", "A", "I"],  # frame +1: ATG GCC ATT
-            ["W", "P"],       # frame +2: TGG CCA (TT ignored)
-            ["G", "H"],       # frame +3: GGC CAT (T ignored)
-            ]),
-        ("ATG",
-            [
-            ["M"],            # frame +1: ATG
-            [],               # frame +2: TG (incomplete)
-            [],               # frame +3: G (incomplete)
-            ]),
-        ("",
-        [[], [], []])         # empty sequence returns 3 empty frames
-    ]
-)
-def test_reading_frames(input_seq, expected_frames):
-    assert DNA_SEQ(input_seq).reading_frames() == expected_frames
-
-@pytest.mark.parametrize(
-    "input_seq, expected_proteins",
-    [
-        ("GCTATGGGCCGCTAGCTG", ["MGR*"]),              # single complete protein (A M G R * L)
-        ("ATGGCTTAAATGGTGTAG", ["MA*", "MV*"]),        # two separate proteins in same frame (M A * M V *)
-        ("ATGGCTATGGTGTAG", ["MAMV*"]),                # nested start codon (reads from first M)
-        ("TAAATGGCCTAG", ["MA*"]),                     # stop codon before start is ignored
-        ("ATGGCCGGG", []),                             # start codon without stop produces no protein
-        ("GCCGGGCTG", []),                             # no start or stop codons
-        ("", []),                                      # empty sequence
+        ("ATGGCCATT", ["ATG", "GCC", "ATT"]),  # múltiplo exato de 3
+        ("ATGGCCAT", ["ATG", "GCC"]),          # 2 bases finais ignoradas
+        ("ATGGCCA", ["ATG", "GCC"]),           # 1 base final ignorada
+        ("ATG", ["ATG"]),                      # codão único
+        ("AT", []),                            # menos de 3 bases
+        ("", []),                              # string vazia
+        ("atggcc", ["ATG", "GCC"]),            # entrada em minúsculas
     ],
 )
-def test_aminoacids_to_proteins(input_seq, expected_proteins):
-    assert DNA_SEQ(input_seq).aminoacids_to_proteins() == expected_proteins
+def test_sequencia_para_codoes(seq_entrada, codoes_esperados):
+    assert DNA_SEQ(seq_entrada).sequence_to_codons() == codoes_esperados
+
 
 @pytest.mark.parametrize(
-    "input_seq, expected_proteins",
+    "seq_entrada, aminoacidos_esperados",
     [
-        ("ATGGCCATTGTAATGGGCCGCTGA", ["MAIVMGR*"]),    # single ORF on forward strand
-        ("ATGGCTTAATTACAT", ["MA*", "M*"]),            # proteins on both forward and reverse strands
-        ("ATGTAAATGTAG", ["M*"]),                      # duplicate proteins removed
-        ("TTACAT", ["M*"]),                            # protein only on reverse strand
-        ("GCGCGCGCGCGC", []),                          # no complete ORFs
-        ("", []),                                      # empty sequence
-    ]
-)
-def test_all_proteins(input_seq, expected_proteins):
-    assert DNA_SEQ(input_seq).all_proteins() == expected_proteins
-
-# RNA_SEQ SPECIFIC TESTS
-
-@pytest.mark.parametrize(
-    "rna_seq, expected_dna",
-    [
-        ("AUGGCCAUU", "ATGGCCATT"),      # standard reverse transcription (U -> T)
-        ("UUUU", "TTTT"),                # all uracils converted to thymines
-        ("augc", "ATGC"),                # lowercase RNA converted to uppercase DNA
-        ("", ""),                        # empty RNA sequence
+        ("ATG", ["M"]),                           # codão de iniciação
+        ("TAATAGTGA", ["*", "*", "*"]),           # todos os 3 codões stop
+        ("TTTTTC", ["F", "F"]),                   # redundância do código genético
+        ("ATGGCCATTTAA", ["M", "A", "I", "*"]),   # sequência peptídica completa
+        ("atggccat", ["M", "A"]),                 # minúsculas e bases finais ignoradas
+        ("", []),                                 # sequência vazia
     ],
 )
-def test_rna_reverse_transcribe(rna_seq, expected_dna):
-    dna = RNA_SEQ(rna_seq).reverse_transcribe()
+def test_codoes_para_aminoacidos(seq_entrada, aminoacidos_esperados):
+    assert DNA_SEQ(seq_entrada).codons_to_aminoacids() == aminoacidos_esperados
+
+
+@pytest.mark.parametrize(
+    "seq_entrada, frames_esperados",
+    [
+        (
+            "ATGGCCATT",
+            [
+                ["M", "A", "I"],  # grelha +1: ATG GCC ATT
+                ["W", "P"],       # grelha +2: TGG CCA (TT ignorado)
+                ["G", "H"],       # grelha +3: GGC CAT (T ignorado)
+            ],
+        ),
+        (
+            "ATG",
+            [
+                ["M"],            # grelha +1: ATG
+                [],               # grelha +2: TG (incompleto)
+                [],               # grelha +3: G (incompleto)
+            ],
+        ),
+        ("", [[], [], []]),       # sequência vazia devolve 3 grelhas vazias
+    ],
+)
+def test_grelhas_leitura(seq_entrada, frames_esperados):
+    assert DNA_SEQ(seq_entrada).reading_frames() == frames_esperados
+
+
+@pytest.mark.parametrize(
+    "seq_entrada, proteinas_esperadas",
+    [
+        ("GCTATGGGCCGCTAGCTG", ["MGR*"]),         # uma proteína completa (A M G R * L)
+        ("ATGGCTTAAATGGTGTAG", ["MA*", "MV*"]),   # duas proteínas separadas na mesma grelha
+        ("ATGGCTATGGTGTAG", ["MAMV*"]),           # codão de iniciação interno (lê a partir do primeiro M)
+        ("TAAATGGCCTAG", ["MA*"]),                # codão stop antes do início é ignorado
+        ("ATGGCCGGG", []),                        # início sem codão stop não gera proteína
+        ("GCCGGGCTG", []),                        # sem codões de início ou stop
+        ("", []),                                 # sequência vazia
+    ],
+)
+def test_aminoacidos_para_proteinas(seq_entrada, proteinas_esperadas):
+    assert DNA_SEQ(seq_entrada).aminoacids_to_proteins() == proteinas_esperadas
+
+
+@pytest.mark.parametrize(
+    "seq_entrada, proteinas_esperadas",
+    [
+        ("ATGGCCATTGTAATGGGCCGCTGA", ["MAIVMGR*"]),   # uma ORF na cadeia direta
+        ("ATGGCTTAATTACAT", ["MA*", "M*"]),           # proteínas na cadeia direta e na reversa
+        ("ATGTAAATGTAG", ["M*"]),                     # remoção de proteínas duplicadas
+        ("ATGTTATAAATGGCTTGA", ["MA*", "ML*"]),       # desempate alfabético com igual comprimento
+        ("TTACAT", ["M*"]),                           # proteína apenas na cadeia reversa
+        ("GCGCGCGCGCGC", []),                         # sem ORFs completas
+        ("", []),                                     # sequência vazia
+    ],
+)
+def test_todas_proteinas(seq_entrada, proteinas_esperadas):
+    assert DNA_SEQ(seq_entrada).all_proteins() == proteinas_esperadas
+
+
+# TESTES ESPECÍFICOS DE RNA_SEQ
+
+
+@pytest.mark.parametrize(
+    "seq_rna, dna_esperado",
+    [
+        ("AUGGCCAUU", "ATGGCCATT"),   # transcrição reversa padrão (U -> T)
+        ("UUUU", "TTTT"),             # todos os uracilos convertidos em timinas
+        ("augc", "ATGC"),             # RNA em minúsculas convertido para DNA em maiúsculas
+        ("", ""),                     # sequência de RNA vazia
+    ],
+)
+def test_transcrever_reverso_rna(seq_rna, dna_esperado):
+    dna = RNA_SEQ(seq_rna).reverse_transcribe()
     assert isinstance(dna, DNA_SEQ)
-    assert dna.sequence == expected_dna
+    assert dna.sequence == dna_esperado
 
 
 @pytest.mark.parametrize(
-    "rna_seq, expected_protein",
+    "seq_rna, proteina_esperada",
     [
-        ("AUGGCCAUUUAA", "MAI*"),        # standard RNA translation into Protein
-        ("AUGGCCAU", "MA"),              # incomplete trailing codon ignored
-        ("", ""),                        # empty RNA sequence
+        ("AUGGCCAUUUAA", "MAI*"),   # tradução padrão de RNA para proteína
+        ("auggccauuuaa", "MAI*"),   # RNA em minúsculas traduzido para proteína em maiúsculas
+        ("AUGGCCAU", "MA"),         # codão final incompleto ignorado
+        ("", ""),                   # sequência de RNA vazia
     ],
 )
-def test_rna_translate(rna_seq, expected_protein):
-    protein = RNA_SEQ(rna_seq).translate()
-    assert isinstance(protein, PROTEIN_SEQ)
-    assert protein.sequence == expected_protein
+def test_traduzir_rna(seq_rna, proteina_esperada):
+    proteina = RNA_SEQ(seq_rna).translate()
+    assert isinstance(proteina, PROTEIN_SEQ)
+    assert proteina.sequence == proteina_esperada
+
