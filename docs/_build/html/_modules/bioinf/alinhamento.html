@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+
+<html lang="pt-PT" data-content_root="../../">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>bioinf.alinhamento &#8212; Documentação bioinf 0.5.0</title>
+    <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=5ecbeea2" />
+    <link rel="stylesheet" type="text/css" href="../../_static/basic.css?v=b08954a9" />
+    <link rel="stylesheet" type="text/css" href="../../_static/alabaster.css?v=27fed22d" />
+    <script src="../../_static/documentation_options.js?v=a27c2831"></script>
+    <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../_static/translations.js?v=72787d97"></script>
+    <link rel="index" title="Índice" href="../../genindex.html" />
+    <link rel="search" title="Pesquisar" href="../../search.html" />
+   
+  <link rel="stylesheet" href="../../_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <h1>Código fonte de bioinf.alinhamento</h1><div class="highlight"><pre>
+<span></span><span class="sd">"""Alinhamento de sequências biológicas.</span>
+
+<span class="sd">Reúne quatro famílias de algoritmos:</span>
+
+<span class="sd">* **Matriz de pontos** (:func:`matriz_pontos`, :class:`DotPlot`), com janela</span>
+<span class="sd">  e rigor (*stringency*).</span>
+<span class="sd">* **Needleman-Wunsch** (:func:`alinhamento_global`), alinhamento global.</span>
+<span class="sd">* **Smith-Waterman** (:func:`alinhamento_local`), alinhamento local.</span>
+<span class="sd">* **Alinhamento múltiplo progressivo** (:func:`alinhamento_multiplo`) e</span>
+<span class="sd">  :func:`consenso`.</span>
+
+<span class="sd">Convenções:</span>
+
+<span class="sd">* As sequências são convertidas para maiúsculas e não podem ser vazias.</span>
+<span class="sd">* As matrizes de substituição são dicionários de dicionários (ver</span>
+<span class="sd">  :mod:`bioinf.matrizes`); o gap é um parâmetro linear, nunca uma entrada</span>
+<span class="sd">  da matriz.</span>
+<span class="sd">* A penalização de gap é um número finito ``&lt;= 0``; um valor positivo, ``nan``</span>
+<span class="sd">  ou infinito levanta :class:`ValueError`.</span>
+<span class="sd">* Nos alinhamentos, ``seq1`` ocupa as colunas e ``seq2`` as linhas da matriz</span>
+<span class="sd">  de programação dinâmica, e os gaps são representados por ``"-"``.</span>
+<span class="sd">* O alinhamento múltiplo é uma heurística progressiva por consenso, com</span>
+<span class="sd">  pressupostos assumidos por omissão (ver :func:`alinhamento_multiplo`).</span>
+<span class="sd">* Critério de desempate (igual ao das aulas): diagonal, depois gap em</span>
+<span class="sd">  ``seq2``, depois gap em ``seq1``. No alinhamento local, se a pontuação</span>
+<span class="sd">  máxima ocorrer em várias células, usa-se a última (linha a linha).</span>
+<span class="sd">"""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">collections</span><span class="w"> </span><span class="kn">import</span> <span class="n">Counter</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Callable</span><span class="p">,</span> <span class="n">List</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Sequence</span><span class="p">,</span> <span class="n">Tuple</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">bioinf.matrizes</span><span class="w"> </span><span class="kn">import</span> <span class="n">GAP</span><span class="p">,</span> <span class="n">MatrizSubst</span><span class="p">,</span> <span class="n">validar_matriz</span>
+
+<span class="n">Alinhamento</span> <span class="o">=</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">,</span> <span class="nb">float</span><span class="p">]</span>
+
+<span class="c1"># Direções do traceback: D = diagonal, E = esquerda (gap em seq2),</span>
+<span class="c1"># C = cima (gap em seq1). Cada direção indica o deslocamento (coluna, linha).</span>
+<span class="n">_PASSOS</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"D"</span><span class="p">:</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="s2">"E"</span><span class="p">:</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="s2">"C"</span><span class="p">:</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)}</span>
+
+<span class="n">__all__</span> <span class="o">=</span> <span class="p">[</span>
+    <span class="s2">"matriz_pontos"</span><span class="p">,</span>
+    <span class="s2">"DotPlot"</span><span class="p">,</span>
+    <span class="s2">"alinhamento_global"</span><span class="p">,</span>
+    <span class="s2">"alinhamento_local"</span><span class="p">,</span>
+    <span class="s2">"consenso"</span><span class="p">,</span>
+    <span class="s2">"alinhamento_multiplo"</span><span class="p">,</span>
+<span class="p">]</span>
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Validação</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_normalizar</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">nome</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Garante uma ``str`` não vazia e devolve-a em maiúsculas."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">seq</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">nome</span><span class="si">}</span><span class="s2"> deve ser uma string, não </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">seq</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">."</span>
+        <span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">seq</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">nome</span><span class="si">}</span><span class="s2"> não pode ser vazia."</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">seq</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_validar_gap</span><span class="p">(</span><span class="n">gap</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Exige um número finito e não positivo para a penalização de gap."""</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">gap</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">gap</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">)):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"O gap deve ser um número."</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">gap</span><span class="p">)</span> <span class="ow">or</span> <span class="n">gap</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"A penalização de gap deve ser finita e não positiva."</span>
+        <span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_validar_simbolos</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">matriz</span><span class="p">:</span> <span class="n">MatrizSubst</span><span class="p">,</span> <span class="n">nome</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Exige que todos os símbolos de ``seq`` existam na matriz."""</span>
+    <span class="n">desconhecidos</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="nb">set</span><span class="p">(</span><span class="n">seq</span><span class="p">)</span> <span class="o">-</span> <span class="nb">set</span><span class="p">(</span><span class="n">matriz</span><span class="p">))</span>
+    <span class="k">if</span> <span class="n">desconhecidos</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">nome</span><span class="si">}</span><span class="s2"> tem símbolos ausentes da matriz: "</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="s1">', '</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">desconhecidos</span><span class="p">)</span><span class="si">}</span><span class="s2">."</span>
+        <span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_preparar_par</span><span class="p">(</span>
+    <span class="n">seq1</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">seq2</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">matriz</span><span class="p">:</span> <span class="n">MatrizSubst</span><span class="p">,</span> <span class="n">gap</span><span class="p">:</span> <span class="nb">object</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Valida os argumentos de um alinhamento par a par."""</span>
+    <span class="n">s1</span> <span class="o">=</span> <span class="n">_normalizar</span><span class="p">(</span><span class="n">seq1</span><span class="p">,</span> <span class="s2">"seq1"</span><span class="p">)</span>
+    <span class="n">s2</span> <span class="o">=</span> <span class="n">_normalizar</span><span class="p">(</span><span class="n">seq2</span><span class="p">,</span> <span class="s2">"seq2"</span><span class="p">)</span>
+    <span class="n">validar_matriz</span><span class="p">(</span><span class="n">matriz</span><span class="p">)</span>
+    <span class="n">_validar_gap</span><span class="p">(</span><span class="n">gap</span><span class="p">)</span>
+    <span class="n">_validar_simbolos</span><span class="p">(</span><span class="n">s1</span><span class="p">,</span> <span class="n">matriz</span><span class="p">,</span> <span class="s2">"seq1"</span><span class="p">)</span>
+    <span class="n">_validar_simbolos</span><span class="p">(</span><span class="n">s2</span><span class="p">,</span> <span class="n">matriz</span><span class="p">,</span> <span class="s2">"seq2"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">s1</span><span class="p">,</span> <span class="n">s2</span>
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Matriz de pontos</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_validar_janela</span><span class="p">(</span><span class="n">n1</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">n2</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">janela</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">rigor</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Valida os parâmetros ``janela`` e ``rigor`` da matriz de pontos."""</span>
+    <span class="k">for</span> <span class="n">nome</span><span class="p">,</span> <span class="n">valor</span> <span class="ow">in</span> <span class="p">((</span><span class="s2">"janela"</span><span class="p">,</span> <span class="n">janela</span><span class="p">),</span> <span class="p">(</span><span class="s2">"rigor"</span><span class="p">,</span> <span class="n">rigor</span><span class="p">)):</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">valor</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">valor</span><span class="p">,</span> <span class="nb">int</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">nome</span><span class="si">}</span><span class="s2"> deve ser um inteiro."</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="mi">1</span> <span class="o">&lt;=</span> <span class="n">janela</span> <span class="o">&lt;=</span> <span class="nb">min</span><span class="p">(</span><span class="n">n1</span><span class="p">,</span> <span class="n">n2</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"A janela deve estar entre 1 e o tamanho da menor sequência."</span>
+        <span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="mi">1</span> <span class="o">&lt;=</span> <span class="n">rigor</span> <span class="o">&lt;=</span> <span class="n">janela</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"O rigor deve estar entre 1 e o tamanho da janela."</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_janelas</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">tamanho</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Todas as subsequências consecutivas com ``tamanho`` símbolos."""</span>
+    <span class="k">return</span> <span class="p">[</span><span class="n">seq</span><span class="p">[</span><span class="n">i</span><span class="p">:</span><span class="n">i</span> <span class="o">+</span> <span class="n">tamanho</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">seq</span><span class="p">)</span> <span class="o">-</span> <span class="n">tamanho</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)]</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_coincidencias</span><span class="p">(</span><span class="n">janela1</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">janela2</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Número de posições iguais entre duas janelas do mesmo tamanho."""</span>
+    <span class="k">return</span> <span class="nb">sum</span><span class="p">(</span><span class="n">a</span> <span class="o">==</span> <span class="n">b</span> <span class="k">for</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">janela1</span><span class="p">,</span> <span class="n">janela2</span><span class="p">))</span>
+
+
+<div class="viewcode-block" id="matriz_pontos">
+<a class="viewcode-back" href="../../api.html#bioinf.alinhamento.matriz_pontos">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">matriz_pontos</span><span class="p">(</span>
+    <span class="n">seq1</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">seq2</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">janela</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span> <span class="n">rigor</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">bool</span><span class="p">]]:</span>
+<span class="w">    </span><span class="sd">"""Calcula a matriz de pontos de duas sequências.</span>
+
+<span class="sd">    Cada célula compara uma janela de ``seq1`` (linha) com uma janela de</span>
+<span class="sd">    ``seq2`` (coluna) e é ``True`` se tiverem pelo menos ``rigor`` posições</span>
+<span class="sd">    iguais. A matriz tem ``len(seq1) - janela + 1`` linhas e</span>
+<span class="sd">    ``len(seq2) - janela + 1`` colunas.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq1 (str): Sequência das linhas.</span>
+<span class="sd">        seq2 (str): Sequência das colunas.</span>
+<span class="sd">        janela (int): Tamanho da janela (*window size*). Default: 1.</span>
+<span class="sd">        rigor (int): Mínimo de coincidências por janela (*stringency*).</span>
+<span class="sd">            Default: 1.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        List[List[bool]]: Matriz de pontos (linhas x colunas).</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se as sequências não forem strings ou ``janela``/``rigor``</span>
+<span class="sd">            não forem inteiros.</span>
+<span class="sd">        ValueError: Se uma sequência for vazia, a janela exceder a menor</span>
+<span class="sd">            sequência ou o rigor não estiver entre 1 e a janela.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; matriz_pontos("AT", "TA")</span>
+<span class="sd">        [[False, True], [True, False]]</span>
+<span class="sd">    """</span>
+    <span class="n">s1</span> <span class="o">=</span> <span class="n">_normalizar</span><span class="p">(</span><span class="n">seq1</span><span class="p">,</span> <span class="s2">"seq1"</span><span class="p">)</span>
+    <span class="n">s2</span> <span class="o">=</span> <span class="n">_normalizar</span><span class="p">(</span><span class="n">seq2</span><span class="p">,</span> <span class="s2">"seq2"</span><span class="p">)</span>
+    <span class="n">_validar_janela</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">s1</span><span class="p">),</span> <span class="nb">len</span><span class="p">(</span><span class="n">s2</span><span class="p">),</span> <span class="n">janela</span><span class="p">,</span> <span class="n">rigor</span><span class="p">)</span>
+    <span class="n">colunas</span> <span class="o">=</span> <span class="n">_janelas</span><span class="p">(</span><span class="n">s2</span><span class="p">,</span> <span class="n">janela</span><span class="p">)</span>
+    <span class="k">return</span> <span class="p">[</span>
+        <span class="p">[</span><span class="n">_coincidencias</span><span class="p">(</span><span class="n">linha</span><span class="p">,</span> <span class="n">coluna</span><span class="p">)</span> <span class="o">&gt;=</span> <span class="n">rigor</span> <span class="k">for</span> <span class="n">coluna</span> <span class="ow">in</span> <span class="n">colunas</span><span class="p">]</span>
+        <span class="k">for</span> <span class="n">linha</span> <span class="ow">in</span> <span class="n">_janelas</span><span class="p">(</span><span class="n">s1</span><span class="p">,</span> <span class="n">janela</span><span class="p">)</span>
+    <span class="p">]</span></div>
+
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_cabecalho_pontos</span><span class="p">(</span><span class="n">colunas</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span> <span class="n">janela</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Linhas do cabeçalho: uma por posição da janela, letras espaçadas."""</span>
+    <span class="n">prefixo</span> <span class="o">=</span> <span class="s2">" "</span> <span class="o">*</span> <span class="p">(</span><span class="n">janela</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="k">return</span> <span class="p">[</span>
+        <span class="n">prefixo</span> <span class="o">+</span> <span class="s2">" "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">coluna</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="k">for</span> <span class="n">coluna</span> <span class="ow">in</span> <span class="n">colunas</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">janela</span><span class="p">)</span>
+    <span class="p">]</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_linha_pontos</span><span class="p">(</span><span class="n">etiqueta</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">celulas</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">bool</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Uma linha da matriz de pontos com ``*`` nas células verdadeiras."""</span>
+    <span class="k">return</span> <span class="n">etiqueta</span> <span class="o">+</span> <span class="s2">" "</span> <span class="o">+</span> <span class="s2">" "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="s2">"*"</span> <span class="k">if</span> <span class="n">x</span> <span class="k">else</span> <span class="s2">" "</span> <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="n">celulas</span><span class="p">)</span>
+
+
+<div class="viewcode-block" id="DotPlot">
+<a class="viewcode-back" href="../../api.html#bioinf.alinhamento.DotPlot">[documentos]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">DotPlot</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Matriz de pontos com visualização em texto.</span>
+
+<span class="sd">    Attributes:</span>
+<span class="sd">        seq1 (str): Sequência das linhas (maiúsculas).</span>
+<span class="sd">        seq2 (str): Sequência das colunas (maiúsculas).</span>
+<span class="sd">        janela (int): Tamanho da janela.</span>
+<span class="sd">        rigor (int): Mínimo de coincidências por janela.</span>
+<span class="sd">        mat (List[List[bool]]): Matriz de pontos.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq1 (str): Sequência das linhas.</span>
+<span class="sd">        seq2 (str): Sequência das colunas.</span>
+<span class="sd">        janela (int): Tamanho da janela. Default: 1.</span>
+<span class="sd">        rigor (int): Mínimo de coincidências por janela. Default: 1.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se os argumentos tiverem tipo inválido.</span>
+<span class="sd">        ValueError: Se as sequências forem vazias ou ``janela``/``rigor``</span>
+<span class="sd">            forem inválidos (ver :func:`matriz_pontos`).</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; str(DotPlot("AT", "TA")).splitlines()</span>
+<span class="sd">        ['  T A', 'A   *', 'T *  ']</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">seq1</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">seq2</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">janela</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span> <span class="n">rigor</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">mat</span> <span class="o">=</span> <span class="n">matriz_pontos</span><span class="p">(</span><span class="n">seq1</span><span class="p">,</span> <span class="n">seq2</span><span class="p">,</span> <span class="n">janela</span><span class="p">,</span> <span class="n">rigor</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">seq1</span> <span class="o">=</span> <span class="n">seq1</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">seq2</span> <span class="o">=</span> <span class="n">seq2</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">janela</span> <span class="o">=</span> <span class="n">janela</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">rigor</span> <span class="o">=</span> <span class="n">rigor</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__str__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Devolve a matriz de pontos como texto (``*`` marca os pontos)."""</span>
+        <span class="n">linhas</span> <span class="o">=</span> <span class="n">_janelas</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">seq1</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">janela</span><span class="p">)</span>
+        <span class="n">colunas</span> <span class="o">=</span> <span class="n">_janelas</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">seq2</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">janela</span><span class="p">)</span>
+        <span class="n">corpo</span> <span class="o">=</span> <span class="p">[</span><span class="n">_linha_pontos</span><span class="p">(</span><span class="n">j</span><span class="p">,</span> <span class="n">row</span><span class="p">)</span> <span class="k">for</span> <span class="n">j</span><span class="p">,</span> <span class="n">row</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">linhas</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">mat</span><span class="p">)]</span>
+        <span class="k">return</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">_cabecalho_pontos</span><span class="p">(</span><span class="n">colunas</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">janela</span><span class="p">)</span> <span class="o">+</span> <span class="n">corpo</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__repr__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Representação usada no interpretador: igual a :meth:`__str__`."""</span>
+        <span class="k">return</span> <span class="nb">str</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span></div>
+
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Programação dinâmica (partilhada por NW e SW)</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_melhor_movimento</span><span class="p">(</span>
+    <span class="n">mat</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">float</span><span class="p">]],</span> <span class="n">lin</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">col</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">subst</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">gap</span><span class="p">:</span> <span class="nb">float</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">float</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Melhor pontuação e direção para a célula ``(lin, col)``.</span>
+
+<span class="sd">    Em caso de empate, ``max`` devolve a primeira opção: D, depois E, depois C.</span>
+<span class="sd">    """</span>
+    <span class="n">opcoes</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="p">(</span><span class="n">mat</span><span class="p">[</span><span class="n">lin</span> <span class="o">-</span> <span class="mi">1</span><span class="p">][</span><span class="n">col</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="n">subst</span><span class="p">,</span> <span class="s2">"D"</span><span class="p">),</span>
+        <span class="p">(</span><span class="n">mat</span><span class="p">[</span><span class="n">lin</span><span class="p">][</span><span class="n">col</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="n">gap</span><span class="p">,</span> <span class="s2">"E"</span><span class="p">),</span>
+        <span class="p">(</span><span class="n">mat</span><span class="p">[</span><span class="n">lin</span> <span class="o">-</span> <span class="mi">1</span><span class="p">][</span><span class="n">col</span><span class="p">]</span> <span class="o">+</span> <span class="n">gap</span><span class="p">,</span> <span class="s2">"C"</span><span class="p">),</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="nb">max</span><span class="p">(</span><span class="n">opcoes</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="k">lambda</span> <span class="n">opcao</span><span class="p">:</span> <span class="n">opcao</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_matrizes_vazias</span><span class="p">(</span><span class="n">s1</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">s2</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">list</span><span class="p">],</span> <span class="n">List</span><span class="p">[</span><span class="nb">list</span><span class="p">]]:</span>
+<span class="w">    </span><span class="sd">"""Matriz de pontuações (zeros) e de traceback (espaços)."""</span>
+    <span class="n">colunas</span><span class="p">,</span> <span class="n">linhas</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">s1</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">s2</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span>
+    <span class="n">mat</span> <span class="o">=</span> <span class="p">[[</span><span class="mi">0</span><span class="p">]</span> <span class="o">*</span> <span class="n">colunas</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">linhas</span><span class="p">)]</span>
+    <span class="n">trace</span> <span class="o">=</span> <span class="p">[[</span><span class="s2">" "</span><span class="p">]</span> <span class="o">*</span> <span class="n">colunas</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">linhas</span><span class="p">)]</span>
+    <span class="k">return</span> <span class="n">mat</span><span class="p">,</span> <span class="n">trace</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_preencher_global</span><span class="p">(</span><span class="n">s1</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">s2</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">matriz</span><span class="p">:</span> <span class="n">MatrizSubst</span><span class="p">,</span> <span class="n">gap</span><span class="p">:</span> <span class="nb">float</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Preenche as matrizes de Needleman-Wunsch (alinhamento global)."""</span>
+    <span class="n">mat</span><span class="p">,</span> <span class="n">trace</span> <span class="o">=</span> <span class="n">_matrizes_vazias</span><span class="p">(</span><span class="n">s1</span><span class="p">,</span> <span class="n">s2</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">col</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">s1</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">):</span>
+        <span class="n">mat</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="n">col</span><span class="p">]</span> <span class="o">=</span> <span class="n">mat</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="n">col</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="n">gap</span>
+        <span class="n">trace</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="n">col</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"E"</span>
+    <span class="k">for</span> <span class="n">lin</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">s2</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">):</span>
+        <span class="n">mat</span><span class="p">[</span><span class="n">lin</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="n">mat</span><span class="p">[</span><span class="n">lin</span> <span class="o">-</span> <span class="mi">1</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span> <span class="o">+</span> <span class="n">gap</span>
+        <span class="n">trace</span><span class="p">[</span><span class="n">lin</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"C"</span>
+    <span class="k">for</span> <span class="n">lin</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">s2</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">):</span>
+        <span class="k">for</span> <span class="n">col</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">s1</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">):</span>
+            <span class="n">subst</span> <span class="o">=</span> <span class="n">matriz</span><span class="p">[</span><span class="n">s1</span><span class="p">[</span><span class="n">col</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]][</span><span class="n">s2</span><span class="p">[</span><span class="n">lin</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]]</span>
+            <span class="n">mat</span><span class="p">[</span><span class="n">lin</span><span class="p">][</span><span class="n">col</span><span class="p">],</span> <span class="n">trace</span><span class="p">[</span><span class="n">lin</span><span class="p">][</span><span class="n">col</span><span class="p">]</span> <span class="o">=</span> <span class="n">_melhor_movimento</span><span class="p">(</span>
+                <span class="n">mat</span><span class="p">,</span> <span class="n">lin</span><span class="p">,</span> <span class="n">col</span><span class="p">,</span> <span class="n">subst</span><span class="p">,</span> <span class="n">gap</span>
+            <span class="p">)</span>
+    <span class="k">return</span> <span class="n">mat</span><span class="p">,</span> <span class="n">trace</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_preencher_local</span><span class="p">(</span><span class="n">s1</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">s2</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">matriz</span><span class="p">:</span> <span class="n">MatrizSubst</span><span class="p">,</span> <span class="n">gap</span><span class="p">:</span> <span class="nb">float</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Preenche as matrizes de Smith-Waterman (pontuações nunca negativas)."""</span>
+    <span class="n">mat</span><span class="p">,</span> <span class="n">trace</span> <span class="o">=</span> <span class="n">_matrizes_vazias</span><span class="p">(</span><span class="n">s1</span><span class="p">,</span> <span class="n">s2</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">lin</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">s2</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">):</span>
+        <span class="k">for</span> <span class="n">col</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">s1</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">):</span>
+            <span class="n">subst</span> <span class="o">=</span> <span class="n">matriz</span><span class="p">[</span><span class="n">s1</span><span class="p">[</span><span class="n">col</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]][</span><span class="n">s2</span><span class="p">[</span><span class="n">lin</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]]</span>
+            <span class="n">valor</span><span class="p">,</span> <span class="n">direcao</span> <span class="o">=</span> <span class="n">_melhor_movimento</span><span class="p">(</span><span class="n">mat</span><span class="p">,</span> <span class="n">lin</span><span class="p">,</span> <span class="n">col</span><span class="p">,</span> <span class="n">subst</span><span class="p">,</span> <span class="n">gap</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">valor</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="n">mat</span><span class="p">[</span><span class="n">lin</span><span class="p">][</span><span class="n">col</span><span class="p">],</span> <span class="n">trace</span><span class="p">[</span><span class="n">lin</span><span class="p">][</span><span class="n">col</span><span class="p">]</span> <span class="o">=</span> <span class="n">valor</span><span class="p">,</span> <span class="n">direcao</span>
+    <span class="k">return</span> <span class="n">mat</span><span class="p">,</span> <span class="n">trace</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_simbolos_do_passo</span><span class="p">(</span>
+    <span class="n">direcao</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">s1</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">s2</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">lin</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">col</span><span class="p">:</span> <span class="nb">int</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Símbolos (ou gaps) que cada sequência contribui num passo."""</span>
+    <span class="n">simbolo1</span> <span class="o">=</span> <span class="n">s1</span><span class="p">[</span><span class="n">col</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="k">if</span> <span class="n">direcao</span> <span class="ow">in</span> <span class="s2">"DE"</span> <span class="k">else</span> <span class="n">GAP</span>
+    <span class="n">simbolo2</span> <span class="o">=</span> <span class="n">s2</span><span class="p">[</span><span class="n">lin</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="k">if</span> <span class="n">direcao</span> <span class="ow">in</span> <span class="s2">"DC"</span> <span class="k">else</span> <span class="n">GAP</span>
+    <span class="k">return</span> <span class="n">simbolo1</span><span class="p">,</span> <span class="n">simbolo2</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_seguir_caminho</span><span class="p">(</span>
+    <span class="n">s1</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+    <span class="n">s2</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+    <span class="n">trace</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">list</span><span class="p">],</span>
+    <span class="n">inicio</span><span class="p">:</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">int</span><span class="p">],</span>
+    <span class="n">terminou</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">int</span><span class="p">],</span> <span class="nb">bool</span><span class="p">],</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Reconstrói o alinhamento a partir de ``inicio`` até ``terminou``."""</span>
+    <span class="n">lin</span><span class="p">,</span> <span class="n">col</span> <span class="o">=</span> <span class="n">inicio</span>
+    <span class="n">parte1</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="n">parte2</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="k">while</span> <span class="ow">not</span> <span class="n">terminou</span><span class="p">(</span><span class="n">lin</span><span class="p">,</span> <span class="n">col</span><span class="p">):</span>
+        <span class="n">direcao</span> <span class="o">=</span> <span class="n">trace</span><span class="p">[</span><span class="n">lin</span><span class="p">][</span><span class="n">col</span><span class="p">]</span>
+        <span class="n">simbolo1</span><span class="p">,</span> <span class="n">simbolo2</span> <span class="o">=</span> <span class="n">_simbolos_do_passo</span><span class="p">(</span><span class="n">direcao</span><span class="p">,</span> <span class="n">s1</span><span class="p">,</span> <span class="n">s2</span><span class="p">,</span> <span class="n">lin</span><span class="p">,</span> <span class="n">col</span><span class="p">)</span>
+        <span class="n">parte1</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">simbolo1</span><span class="p">)</span>
+        <span class="n">parte2</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">simbolo2</span><span class="p">)</span>
+        <span class="n">passo_col</span><span class="p">,</span> <span class="n">passo_lin</span> <span class="o">=</span> <span class="n">_PASSOS</span><span class="p">[</span><span class="n">direcao</span><span class="p">]</span>
+        <span class="n">col</span><span class="p">,</span> <span class="n">lin</span> <span class="o">=</span> <span class="n">col</span> <span class="o">-</span> <span class="n">passo_col</span><span class="p">,</span> <span class="n">lin</span> <span class="o">-</span> <span class="n">passo_lin</span>
+    <span class="k">return</span> <span class="s2">""</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="nb">reversed</span><span class="p">(</span><span class="n">parte1</span><span class="p">)),</span> <span class="s2">""</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="nb">reversed</span><span class="p">(</span><span class="n">parte2</span><span class="p">))</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_alinhar_global</span><span class="p">(</span>
+    <span class="n">s1</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">s2</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">matriz</span><span class="p">:</span> <span class="n">MatrizSubst</span><span class="p">,</span> <span class="n">gap</span><span class="p">:</span> <span class="nb">float</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Alinhamento</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Needleman-Wunsch sem validação (argumentos já preparados)."""</span>
+    <span class="n">mat</span><span class="p">,</span> <span class="n">trace</span> <span class="o">=</span> <span class="n">_preencher_global</span><span class="p">(</span><span class="n">s1</span><span class="p">,</span> <span class="n">s2</span><span class="p">,</span> <span class="n">matriz</span><span class="p">,</span> <span class="n">gap</span><span class="p">)</span>
+    <span class="n">inicio</span> <span class="o">=</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">s2</span><span class="p">),</span> <span class="nb">len</span><span class="p">(</span><span class="n">s1</span><span class="p">))</span>
+    <span class="n">alinhado1</span><span class="p">,</span> <span class="n">alinhado2</span> <span class="o">=</span> <span class="n">_seguir_caminho</span><span class="p">(</span>
+        <span class="n">s1</span><span class="p">,</span> <span class="n">s2</span><span class="p">,</span> <span class="n">trace</span><span class="p">,</span> <span class="n">inicio</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">lin</span><span class="p">,</span> <span class="n">col</span><span class="p">:</span> <span class="n">lin</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">col</span> <span class="o">==</span> <span class="mi">0</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="n">alinhado1</span><span class="p">,</span> <span class="n">alinhado2</span><span class="p">,</span> <span class="n">mat</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">][</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_posicao_maximo</span><span class="p">(</span><span class="n">mat</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">float</span><span class="p">]])</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">int</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Posição da última célula (linha a linha) com a pontuação máxima."""</span>
+    <span class="n">melhor</span><span class="p">,</span> <span class="n">posicao</span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">lin</span><span class="p">,</span> <span class="n">linha</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">mat</span><span class="p">):</span>
+        <span class="k">for</span> <span class="n">col</span><span class="p">,</span> <span class="n">valor</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">linha</span><span class="p">):</span>
+            <span class="k">if</span> <span class="n">valor</span> <span class="o">&gt;=</span> <span class="n">melhor</span><span class="p">:</span>
+                <span class="n">melhor</span><span class="p">,</span> <span class="n">posicao</span> <span class="o">=</span> <span class="n">valor</span><span class="p">,</span> <span class="p">(</span><span class="n">lin</span><span class="p">,</span> <span class="n">col</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">posicao</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_alinhar_local</span><span class="p">(</span>
+    <span class="n">s1</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">s2</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">matriz</span><span class="p">:</span> <span class="n">MatrizSubst</span><span class="p">,</span> <span class="n">gap</span><span class="p">:</span> <span class="nb">float</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Alinhamento</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Smith-Waterman sem validação (argumentos já preparados)."""</span>
+    <span class="n">mat</span><span class="p">,</span> <span class="n">trace</span> <span class="o">=</span> <span class="n">_preencher_local</span><span class="p">(</span><span class="n">s1</span><span class="p">,</span> <span class="n">s2</span><span class="p">,</span> <span class="n">matriz</span><span class="p">,</span> <span class="n">gap</span><span class="p">)</span>
+    <span class="n">lin</span><span class="p">,</span> <span class="n">col</span> <span class="o">=</span> <span class="n">_posicao_maximo</span><span class="p">(</span><span class="n">mat</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">mat</span><span class="p">[</span><span class="n">lin</span><span class="p">][</span><span class="n">col</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">return</span> <span class="s2">""</span><span class="p">,</span> <span class="s2">""</span><span class="p">,</span> <span class="mi">0</span>
+    <span class="n">alinhado1</span><span class="p">,</span> <span class="n">alinhado2</span> <span class="o">=</span> <span class="n">_seguir_caminho</span><span class="p">(</span>
+        <span class="n">s1</span><span class="p">,</span> <span class="n">s2</span><span class="p">,</span> <span class="n">trace</span><span class="p">,</span> <span class="p">(</span><span class="n">lin</span><span class="p">,</span> <span class="n">col</span><span class="p">),</span> <span class="k">lambda</span> <span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">:</span> <span class="n">mat</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="n">j</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="mi">0</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="n">alinhado1</span><span class="p">,</span> <span class="n">alinhado2</span><span class="p">,</span> <span class="n">mat</span><span class="p">[</span><span class="n">lin</span><span class="p">][</span><span class="n">col</span><span class="p">]</span>
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Alinhamento par a par (API pública)</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<div class="viewcode-block" id="alinhamento_global">
+<a class="viewcode-back" href="../../api.html#bioinf.alinhamento.alinhamento_global">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">alinhamento_global</span><span class="p">(</span>
+    <span class="n">seq1</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">seq2</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">matriz_subst</span><span class="p">:</span> <span class="n">MatrizSubst</span><span class="p">,</span> <span class="n">gap</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="o">-</span><span class="mi">8</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Alinhamento</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Alinhamento global usando Needleman-Wunsch.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq1 (str): Primeira sequência.</span>
+<span class="sd">        seq2 (str): Segunda sequência.</span>
+<span class="sd">        matriz_subst (dict): Matriz de substituição (dicionário de</span>
+<span class="sd">            dicionários, sem o símbolo de gap).</span>
+<span class="sd">        gap (float): Penalização de gap linear (``int`` ou ``float``,</span>
+<span class="sd">            finito e não positivo). Default: -8.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        tuple: ``(seq1_alinhada, seq2_alinhada, score)``.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se as sequências não forem strings, a matriz não for um</span>
+<span class="sd">            dicionário ou o gap não for um número.</span>
+<span class="sd">        ValueError: Se as sequências forem vazias, tiverem símbolos que não</span>
+<span class="sd">            constam da matriz, se a matriz for inválida ou o gap for</span>
+<span class="sd">            positivo ou não finito.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; from bioinf.matrizes import blosum62</span>
+<span class="sd">        &gt;&gt;&gt; alinhamento_global("HEAG", "HAG", blosum62)</span>
+<span class="sd">        ('HEAG', 'H-AG', 10)</span>
+<span class="sd">    """</span>
+    <span class="n">s1</span><span class="p">,</span> <span class="n">s2</span> <span class="o">=</span> <span class="n">_preparar_par</span><span class="p">(</span><span class="n">seq1</span><span class="p">,</span> <span class="n">seq2</span><span class="p">,</span> <span class="n">matriz_subst</span><span class="p">,</span> <span class="n">gap</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">_alinhar_global</span><span class="p">(</span><span class="n">s1</span><span class="p">,</span> <span class="n">s2</span><span class="p">,</span> <span class="n">matriz_subst</span><span class="p">,</span> <span class="n">gap</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="alinhamento_local">
+<a class="viewcode-back" href="../../api.html#bioinf.alinhamento.alinhamento_local">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">alinhamento_local</span><span class="p">(</span>
+    <span class="n">seq1</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">seq2</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">matriz_subst</span><span class="p">:</span> <span class="n">MatrizSubst</span><span class="p">,</span> <span class="n">gap</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="o">-</span><span class="mi">8</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Alinhamento</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Alinhamento local usando Smith-Waterman.</span>
+
+<span class="sd">    Devolve a região de maior pontuação. Se nenhum par de símbolos tiver</span>
+<span class="sd">    pontuação positiva, devolve ``("", "", 0)``.</span>
+
+<span class="sd">    Note:</span>
+<span class="sd">        Se a pontuação máxima ocorrer em várias células, usa-se a última</span>
+<span class="sd">        (linha a linha). No exemplo das aulas (``HGWAG`` e ``PHSWG``, duas</span>
+<span class="sd">        células com 19) obtém-se o segundo dos dois alinhamentos do slide.</span>
+<span class="sd">        Por isso uma extensão com pontuação 0 na matriz (por exemplo A/C na</span>
+<span class="sd">        BLOSUM62) passa a fazer parte do alinhamento, sem alterar o score.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq1 (str): Primeira sequência.</span>
+<span class="sd">        seq2 (str): Segunda sequência.</span>
+<span class="sd">        matriz_subst (dict): Matriz de substituição (dicionário de</span>
+<span class="sd">            dicionários, sem o símbolo de gap).</span>
+<span class="sd">        gap (float): Penalização de gap linear (``int`` ou ``float``,</span>
+<span class="sd">            finito e não positivo). Default: -8.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        tuple: ``(seq1_local, seq2_local, score)``.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se as sequências não forem strings, a matriz não for um</span>
+<span class="sd">            dicionário ou o gap não for um número.</span>
+<span class="sd">        ValueError: Se as sequências forem vazias, tiverem símbolos que não</span>
+<span class="sd">            constam da matriz, se a matriz for inválida ou o gap for</span>
+<span class="sd">            positivo ou não finito.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; from bioinf.matrizes import blosum62</span>
+<span class="sd">        &gt;&gt;&gt; alinhamento_local("WWHEAGWW", "AAHEAGAA", blosum62)</span>
+<span class="sd">        ('HEAG', 'HEAG', 23)</span>
+<span class="sd">        &gt;&gt;&gt; alinhamento_local("HEAGAA", "HEAGCC", blosum62)</span>
+<span class="sd">        ('HEAGAA', 'HEAGCC', 23)</span>
+<span class="sd">    """</span>
+    <span class="n">s1</span><span class="p">,</span> <span class="n">s2</span> <span class="o">=</span> <span class="n">_preparar_par</span><span class="p">(</span><span class="n">seq1</span><span class="p">,</span> <span class="n">seq2</span><span class="p">,</span> <span class="n">matriz_subst</span><span class="p">,</span> <span class="n">gap</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">_alinhar_local</span><span class="p">(</span><span class="n">s1</span><span class="p">,</span> <span class="n">s2</span><span class="p">,</span> <span class="n">matriz_subst</span><span class="p">,</span> <span class="n">gap</span><span class="p">)</span></div>
+
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Alinhamento múltiplo progressivo e consenso</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_validar_alinhamento</span><span class="p">(</span><span class="n">alinhamento</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Valida um alinhamento (lista de strings do mesmo tamanho)."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">alinhamento</span><span class="p">,</span> <span class="p">(</span><span class="nb">list</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">)):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+            <span class="s2">"O alinhamento deve ser uma lista ou tuplo de strings."</span>
+        <span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">alinhamento</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"O alinhamento não pode ser vazio."</span><span class="p">)</span>
+    <span class="n">linhas</span> <span class="o">=</span> <span class="p">[</span><span class="n">_normalizar</span><span class="p">(</span><span class="n">linha</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"alinhamento[</span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">]"</span><span class="p">)</span>
+              <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">linha</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">alinhamento</span><span class="p">)]</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">({</span><span class="nb">len</span><span class="p">(</span><span class="n">linha</span><span class="p">)</span> <span class="k">for</span> <span class="n">linha</span> <span class="ow">in</span> <span class="n">linhas</span><span class="p">})</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"Todas as sequências do alinhamento devem ter o mesmo tamanho."</span>
+        <span class="p">)</span>
+    <span class="k">return</span> <span class="n">linhas</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_simbolo_consenso</span><span class="p">(</span><span class="n">coluna</span><span class="p">:</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Símbolo mais frequente da coluna, sem gaps (empate: alfabético)."""</span>
+    <span class="n">contagem</span> <span class="o">=</span> <span class="n">Counter</span><span class="p">(</span><span class="n">simbolo</span> <span class="k">for</span> <span class="n">simbolo</span> <span class="ow">in</span> <span class="n">coluna</span> <span class="k">if</span> <span class="n">simbolo</span> <span class="o">!=</span> <span class="n">GAP</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">contagem</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">GAP</span>
+    <span class="k">return</span> <span class="nb">min</span><span class="p">(</span><span class="n">contagem</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="k">lambda</span> <span class="n">simbolo</span><span class="p">:</span> <span class="p">(</span><span class="o">-</span><span class="n">contagem</span><span class="p">[</span><span class="n">simbolo</span><span class="p">],</span> <span class="n">simbolo</span><span class="p">))</span>
+
+
+<div class="viewcode-block" id="consenso">
+<a class="viewcode-back" href="../../api.html#bioinf.alinhamento.consenso">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">consenso</span><span class="p">(</span><span class="n">alinhamento</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Calcula a sequência de consenso de um alinhamento múltiplo.</span>
+
+<span class="sd">    Em cada coluna escolhe-se o símbolo mais frequente, ignorando gaps. Em</span>
+<span class="sd">    caso de empate, vence o primeiro por ordem alfabética. Uma coluna só</span>
+<span class="sd">    com gaps dá ``"-"``.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        alinhamento (Sequence[str]): Sequências alinhadas, todas com o mesmo</span>
+<span class="sd">            tamanho (podem conter ``"-"``).</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        str: Consenso, com o mesmo número de colunas que o alinhamento.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``alinhamento`` não for uma lista/tuplo de strings.</span>
+<span class="sd">        ValueError: Se estiver vazio, tiver sequências vazias ou de</span>
+<span class="sd">            tamanhos diferentes.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; consenso(["ACGT", "ACGA", "ACCA"])</span>
+<span class="sd">        'ACGA'</span>
+<span class="sd">        &gt;&gt;&gt; consenso(["A-C", "AGC"])</span>
+<span class="sd">        'AGC'</span>
+<span class="sd">    """</span>
+    <span class="n">linhas</span> <span class="o">=</span> <span class="n">_validar_alinhamento</span><span class="p">(</span><span class="n">alinhamento</span><span class="p">)</span>
+    <span class="k">return</span> <span class="s2">""</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">_simbolo_consenso</span><span class="p">(</span><span class="n">coluna</span><span class="p">)</span> <span class="k">for</span> <span class="n">coluna</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="o">*</span><span class="n">linhas</span><span class="p">))</span></div>
+
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_colunas_originais</span><span class="p">(</span><span class="n">consenso_alinhado</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]]:</span>
+<span class="w">    </span><span class="sd">"""Índice original de cada coluna do consenso alinhado (``None``: gap)."""</span>
+    <span class="n">indices</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]]</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="n">proxima</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="k">for</span> <span class="n">simbolo</span> <span class="ow">in</span> <span class="n">consenso_alinhado</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">simbolo</span> <span class="o">==</span> <span class="n">GAP</span><span class="p">:</span>
+            <span class="n">indices</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="kc">None</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">indices</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">proxima</span><span class="p">)</span>
+            <span class="n">proxima</span> <span class="o">+=</span> <span class="mi">1</span>
+    <span class="k">return</span> <span class="n">indices</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_propagar_gaps</span><span class="p">(</span><span class="n">linhas</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span> <span class="n">consenso_alinhado</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Insere nas linhas existentes os gaps que o consenso recebeu."""</span>
+    <span class="n">indices</span> <span class="o">=</span> <span class="n">_colunas_originais</span><span class="p">(</span><span class="n">consenso_alinhado</span><span class="p">)</span>
+    <span class="k">return</span> <span class="p">[</span>
+        <span class="s2">""</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">GAP</span> <span class="k">if</span> <span class="n">i</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">linha</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">indices</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">linha</span> <span class="ow">in</span> <span class="n">linhas</span>
+    <span class="p">]</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_adicionar_sequencia</span><span class="p">(</span>
+    <span class="n">alinhado</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span> <span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">matriz</span><span class="p">:</span> <span class="n">MatrizSubst</span><span class="p">,</span> <span class="n">gap</span><span class="p">:</span> <span class="nb">float</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Alinha ``seq`` com o consenso e acrescenta-a ao alinhamento."""</span>
+    <span class="n">cons_alinhado</span><span class="p">,</span> <span class="n">seq_alinhada</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">_alinhar_global</span><span class="p">(</span>
+        <span class="n">consenso</span><span class="p">(</span><span class="n">alinhado</span><span class="p">),</span> <span class="n">seq</span><span class="p">,</span> <span class="n">matriz</span><span class="p">,</span> <span class="n">gap</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="n">_propagar_gaps</span><span class="p">(</span><span class="n">alinhado</span><span class="p">,</span> <span class="n">cons_alinhado</span><span class="p">)</span> <span class="o">+</span> <span class="p">[</span><span class="n">seq_alinhada</span><span class="p">]</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_preparar_multiplo</span><span class="p">(</span>
+    <span class="n">seqs</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">matriz</span><span class="p">:</span> <span class="n">MatrizSubst</span><span class="p">,</span> <span class="n">gap</span><span class="p">:</span> <span class="nb">object</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Valida os argumentos do alinhamento múltiplo e normaliza ``seqs``."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">seqs</span><span class="p">,</span> <span class="p">(</span><span class="nb">list</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">)):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"seqs deve ser uma lista ou tuplo de strings."</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">seqs</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"seqs não pode ser vazia."</span><span class="p">)</span>
+    <span class="n">validar_matriz</span><span class="p">(</span><span class="n">matriz</span><span class="p">)</span>
+    <span class="n">_validar_gap</span><span class="p">(</span><span class="n">gap</span><span class="p">)</span>
+    <span class="n">normalizadas</span> <span class="o">=</span> <span class="p">[</span><span class="n">_normalizar</span><span class="p">(</span><span class="n">s</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"seqs[</span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">]"</span><span class="p">)</span> <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">s</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">seqs</span><span class="p">)]</span>
+    <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">seq</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">normalizadas</span><span class="p">):</span>
+        <span class="n">_validar_simbolos</span><span class="p">(</span><span class="n">seq</span><span class="p">,</span> <span class="n">matriz</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"seqs[</span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">]"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">normalizadas</span>
+
+
+<div class="viewcode-block" id="alinhamento_multiplo">
+<a class="viewcode-back" href="../../api.html#bioinf.alinhamento.alinhamento_multiplo">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">alinhamento_multiplo</span><span class="p">(</span>
+    <span class="n">seqs</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span> <span class="n">matriz_subst</span><span class="p">:</span> <span class="n">MatrizSubst</span><span class="p">,</span> <span class="n">gap</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="o">-</span><span class="mi">8</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Alinhamento múltiplo progressivo, guiado pelo consenso.</span>
+
+<span class="sd">    Começa com a primeira sequência. Cada sequência seguinte é alinhada</span>
+<span class="sd">    (Needleman-Wunsch) com o consenso do alinhamento atual, e os gaps</span>
+<span class="sd">    introduzidos no consenso são propagados a todas as sequências já</span>
+<span class="sd">    alinhadas. As sequências são adicionadas pela ordem recebida.</span>
+
+<span class="sd">    Note:</span>
+<span class="sd">        O enunciado só pede «consenso + alinhamento»; os pressupostos</span>
+<span class="sd">        abaixo foram assumidos por omissão:</span>
+
+<span class="sd">        1. As sequências entram pela ordem recebida e a ordem pode alterar</span>
+<span class="sd">           o resultado (não há árvore guia).</span>
+<span class="sd">        2. Cada sequência é alinhada, por Needleman-Wunsch, com o consenso</span>
+<span class="sd">           do alinhamento atual (matriz e gap indicados).</span>
+<span class="sd">        3. O consenso ignora gaps (ver :func:`consenso`): uma coluna com</span>
+<span class="sd">           maioria de gaps mantém o símbolo mais frequente; um empate</span>
+<span class="sd">           entre símbolos resolve-se pela ordem alfabética.</span>
+<span class="sd">        4. Os desempates do alinhamento são os de</span>
+<span class="sd">           :func:`alinhamento_global`: diagonal, depois gap em ``seq2``,</span>
+<span class="sd">           depois gap em ``seq1``.</span>
+<span class="sd">        5. Os gaps introduzidos no consenso são inseridos em todas as</span>
+<span class="sd">           sequências já alinhadas.</span>
+
+<span class="sd">        É uma heurística: não garante o alinhamento múltiplo ótimo nem usa</span>
+<span class="sd">        pontuação por coluna (soma de pares). Com duas sequências coincide</span>
+<span class="sd">        com :func:`alinhamento_global`.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seqs (Sequence[str]): Sequências a alinhar (sem gaps).</span>
+<span class="sd">        matriz_subst (dict): Matriz de substituição.</span>
+<span class="sd">        gap (float): Penalização de gap linear (``int`` ou ``float``,</span>
+<span class="sd">            finito e não positivo). Default: -8.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        List[str]: Sequências alinhadas, na mesma ordem de ``seqs`` e todas</span>
+<span class="sd">        com o mesmo tamanho.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seqs`` não for lista/tuplo de strings, a matriz não</span>
+<span class="sd">            for um dicionário ou o gap não for um número.</span>
+<span class="sd">        ValueError: Se ``seqs`` for vazia, tiver sequências vazias ou com</span>
+<span class="sd">            símbolos fora da matriz, se a matriz for inválida ou o gap for</span>
+<span class="sd">            positivo ou não finito.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; from bioinf.matrizes import blosum62</span>
+<span class="sd">        &gt;&gt;&gt; alinhamento_multiplo(["HEAG", "HAG"], blosum62)</span>
+<span class="sd">        ['HEAG', 'H-AG']</span>
+<span class="sd">    """</span>
+    <span class="n">normalizadas</span> <span class="o">=</span> <span class="n">_preparar_multiplo</span><span class="p">(</span><span class="n">seqs</span><span class="p">,</span> <span class="n">matriz_subst</span><span class="p">,</span> <span class="n">gap</span><span class="p">)</span>
+    <span class="n">alinhado</span> <span class="o">=</span> <span class="p">[</span><span class="n">normalizadas</span><span class="p">[</span><span class="mi">0</span><span class="p">]]</span>
+    <span class="k">for</span> <span class="n">seq</span> <span class="ow">in</span> <span class="n">normalizadas</span><span class="p">[</span><span class="mi">1</span><span class="p">:]:</span>
+        <span class="n">alinhado</span> <span class="o">=</span> <span class="n">_adicionar_sequencia</span><span class="p">(</span><span class="n">alinhado</span><span class="p">,</span> <span class="n">seq</span><span class="p">,</span> <span class="n">matriz_subst</span><span class="p">,</span> <span class="n">gap</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">alinhado</span></div>
+
+</pre></div>
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+<h1 class="logo"><a href="../../index.html">bioinf</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="../../search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Ir" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Navegação</h3>
+<p class="caption" role="heading"><span class="caption-text">Conteúdo</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../instalacao.html">Instalação</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../tutorial.html">Tutorial</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../api.html">Referência da API</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="../../index.html">Documentation overview</a><ul>
+  <li><a href="../index.html">Código do módulo</a><ul>
+  </ul></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2026, Grupo 15 - AASB 2026/2027.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+    </div>
+
+    
+
+    
+  </body>
+</html>

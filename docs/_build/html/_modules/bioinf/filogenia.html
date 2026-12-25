@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+
+<html lang="pt-PT" data-content_root="../../">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>bioinf.filogenia &#8212; Documentação bioinf 0.5.0</title>
+    <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=5ecbeea2" />
+    <link rel="stylesheet" type="text/css" href="../../_static/basic.css?v=b08954a9" />
+    <link rel="stylesheet" type="text/css" href="../../_static/alabaster.css?v=27fed22d" />
+    <script src="../../_static/documentation_options.js?v=a27c2831"></script>
+    <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../_static/translations.js?v=72787d97"></script>
+    <link rel="index" title="Índice" href="../../genindex.html" />
+    <link rel="search" title="Pesquisar" href="../../search.html" />
+   
+  <link rel="stylesheet" href="../../_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <h1>Código fonte de bioinf.filogenia</h1><div class="highlight"><pre>
+<span></span><span class="sd">"""Análise filogenética: distâncias, árvores binárias e UPGMA.</span>
+
+<span class="sd">O módulo reúne:</span>
+
+<span class="sd">* **Distâncias entre sequências**: distância de edição</span>
+<span class="sd">  (:func:`distancia_edicao`) e distância derivada do alinhamento global</span>
+<span class="sd">  (:func:`distancia_alinhamento`), e a matriz de distâncias</span>
+<span class="sd">  (:func:`matriz_distancias`).</span>
+<span class="sd">* **Árvore binária enraizada** (:class:`Arvore`), com altura, folhas,</span>
+<span class="sd">  formato Newick e caminho/distância entre folhas.</span>
+<span class="sd">* **UPGMA** (:func:`upgma`), com a distância entre clusters ponderada pelo</span>
+<span class="sd">  número de folhas de cada um, e a variante **WPGMA** (média simples, como</span>
+<span class="sd">  no slide 22 das aulas) com ``ponderado=False``.</span>
+
+<span class="sd">Convenções:</span>
+
+<span class="sd">* Os nomes das sequências (folhas) não podem ser vazios nem conter</span>
+<span class="sd">  espaços ou os caracteres ``( ) , : ; [ ] '``, reservados pelo Newick.</span>
+<span class="sd">* As sequências são convertidas para maiúsculas e não podem ser vazias.</span>
+<span class="sd">* Uma matriz de distâncias é um dicionário de dicionários simétrico</span>
+<span class="sd">  ``D[a][b]``, com valores finitos e não negativos; a diagonal pode faltar</span>
+<span class="sd">  ou ser 0.</span>
+<span class="sd">* Num nó interno criado por :func:`upgma`, a altura é metade da distância</span>
+<span class="sd">  a que os clusters se fundem; as folhas têm altura 0.</span>
+<span class="sd">"""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">itertools</span><span class="w"> </span><span class="kn">import</span> <span class="n">combinations</span><span class="p">,</span> <span class="n">takewhile</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Callable</span><span class="p">,</span> <span class="n">Dict</span><span class="p">,</span> <span class="n">List</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Tuple</span><span class="p">,</span> <span class="n">Union</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">bioinf.alinhamento</span><span class="w"> </span><span class="kn">import</span> <span class="n">alinhamento_global</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">bioinf.matrizes</span><span class="w"> </span><span class="kn">import</span> <span class="n">MatrizSubst</span>
+
+<span class="n">MatrizDist</span> <span class="o">=</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">float</span><span class="p">]]</span>
+<span class="n">Estrutura</span> <span class="o">=</span> <span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">]</span>
+
+<span class="n">_NOME_INVALIDO</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="sa">r</span><span class="s2">"[\s(),:;\[\]']"</span><span class="p">)</span>
+<span class="n">_TOLERANCIA_RELATIVA</span> <span class="o">=</span> <span class="mf">1e-9</span>
+<span class="n">_TOLERANCIA_ABSOLUTA</span> <span class="o">=</span> <span class="mf">1e-12</span>
+
+<span class="n">__all__</span> <span class="o">=</span> <span class="p">[</span>
+    <span class="s2">"distancia_edicao"</span><span class="p">,</span>
+    <span class="s2">"distancia_alinhamento"</span><span class="p">,</span>
+    <span class="s2">"matriz_distancias"</span><span class="p">,</span>
+    <span class="s2">"Arvore"</span><span class="p">,</span>
+    <span class="s2">"upgma"</span><span class="p">,</span>
+    <span class="s2">"arvore_de_sequencias"</span><span class="p">,</span>
+<span class="p">]</span>
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Validação</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_validar_nome</span><span class="p">(</span><span class="n">nome</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">contexto</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"O nome"</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Exige um nome de folha válido (não vazio e seguro para Newick)."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">nome</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">contexto</span><span class="si">}</span><span class="s2"> deve ser uma string, não </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">nome</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">."</span>
+        <span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">nome</span> <span class="ow">or</span> <span class="n">_NOME_INVALIDO</span><span class="o">.</span><span class="n">search</span><span class="p">(</span><span class="n">nome</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">contexto</span><span class="si">}</span><span class="s2"> é vazio ou tem carateres reservados do Newick: "</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">nome</span><span class="si">!r}</span><span class="s2">."</span>
+        <span class="p">)</span>
+    <span class="k">return</span> <span class="n">nome</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_validar_numero</span><span class="p">(</span><span class="n">valor</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">descricao</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Exige um número real finito e não negativo (``bool`` não é aceite)."""</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">valor</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">valor</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">)):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">descricao</span><span class="si">}</span><span class="s2"> deve ser um número."</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">valor</span><span class="p">)</span> <span class="ow">or</span> <span class="n">valor</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">descricao</span><span class="si">}</span><span class="s2"> deve ser finito e não negativo."</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">valor</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_normalizar_seq</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">nome</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Garante uma ``str`` não vazia e devolve-a em maiúsculas."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">seq</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">nome</span><span class="si">}</span><span class="s2"> deve ser uma string, não </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">seq</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">."</span>
+        <span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">seq</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">nome</span><span class="si">}</span><span class="s2"> não pode ser vazia."</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">seq</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_quase_iguais</span><span class="p">(</span><span class="n">a</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">b</span><span class="p">:</span> <span class="nb">float</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Compara dois valores com tolerância (erros de arredondamento)."""</span>
+    <span class="k">return</span> <span class="n">math</span><span class="o">.</span><span class="n">isclose</span><span class="p">(</span>
+        <span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">rel_tol</span><span class="o">=</span><span class="n">_TOLERANCIA_RELATIVA</span><span class="p">,</span> <span class="n">abs_tol</span><span class="o">=</span><span class="n">_TOLERANCIA_ABSOLUTA</span>
+    <span class="p">)</span>
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Distâncias entre sequências</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_linha_seguinte</span><span class="p">(</span>
+    <span class="n">anterior</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">float</span><span class="p">],</span> <span class="n">simbolo</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">seq2</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">subst</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">indel</span><span class="p">:</span> <span class="nb">float</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">float</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Calcula uma linha da programação dinâmica da distância de edição."""</span>
+    <span class="n">atual</span> <span class="o">=</span> <span class="p">[</span><span class="n">anterior</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">+</span> <span class="n">indel</span><span class="p">]</span>
+    <span class="k">for</span> <span class="n">j</span><span class="p">,</span> <span class="n">outro</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">seq2</span><span class="p">,</span> <span class="mi">1</span><span class="p">):</span>
+        <span class="n">troca</span> <span class="o">=</span> <span class="mi">0</span> <span class="k">if</span> <span class="n">simbolo</span> <span class="o">==</span> <span class="n">outro</span> <span class="k">else</span> <span class="n">subst</span>
+        <span class="n">atual</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="nb">min</span><span class="p">(</span>
+            <span class="n">anterior</span><span class="p">[</span><span class="n">j</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="n">troca</span><span class="p">,</span>   <span class="c1"># substituição (ou igualdade)</span>
+            <span class="n">anterior</span><span class="p">[</span><span class="n">j</span><span class="p">]</span> <span class="o">+</span> <span class="n">indel</span><span class="p">,</span>       <span class="c1"># remoção</span>
+            <span class="n">atual</span><span class="p">[</span><span class="n">j</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="n">indel</span><span class="p">,</span>      <span class="c1"># inserção</span>
+        <span class="p">))</span>
+    <span class="k">return</span> <span class="n">atual</span>
+
+
+<div class="viewcode-block" id="distancia_edicao">
+<a class="viewcode-back" href="../../api.html#bioinf.filogenia.distancia_edicao">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">distancia_edicao</span><span class="p">(</span>
+    <span class="n">seq1</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">seq2</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">custo_subst</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span> <span class="n">custo_indel</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mi">1</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Calcula a distância de edição (Levenshtein) entre duas sequências.</span>
+
+<span class="sd">    É o custo mínimo de transformar ``seq1`` em ``seq2`` com substituições,</span>
+<span class="sd">    inserções e remoções. Com os custos por omissão (1 e 1) é a distância</span>
+<span class="sd">    usada nas aulas.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq1 (str): Primeira sequência (não vazia).</span>
+<span class="sd">        seq2 (str): Segunda sequência (não vazia).</span>
+<span class="sd">        custo_subst (float): Custo de uma substituição. Default: 1.</span>
+<span class="sd">        custo_indel (float): Custo de uma inserção ou remoção. Default: 1.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        float: Distância mínima (``int`` se os custos forem inteiros).</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se as sequências não forem strings ou os custos não</span>
+<span class="sd">            forem números.</span>
+<span class="sd">        ValueError: Se uma sequência for vazia ou um custo for negativo</span>
+<span class="sd">            ou não finito.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; distancia_edicao("CCGTCTACGG", "CCGATCTAGG")</span>
+<span class="sd">        2</span>
+<span class="sd">        &gt;&gt;&gt; distancia_edicao("KITTEN", "SITTING")</span>
+<span class="sd">        3</span>
+<span class="sd">    """</span>
+    <span class="n">s1</span> <span class="o">=</span> <span class="n">_normalizar_seq</span><span class="p">(</span><span class="n">seq1</span><span class="p">,</span> <span class="s2">"seq1"</span><span class="p">)</span>
+    <span class="n">s2</span> <span class="o">=</span> <span class="n">_normalizar_seq</span><span class="p">(</span><span class="n">seq2</span><span class="p">,</span> <span class="s2">"seq2"</span><span class="p">)</span>
+    <span class="n">subst</span> <span class="o">=</span> <span class="n">_validar_numero</span><span class="p">(</span><span class="n">custo_subst</span><span class="p">,</span> <span class="s2">"custo_subst"</span><span class="p">)</span>
+    <span class="n">indel</span> <span class="o">=</span> <span class="n">_validar_numero</span><span class="p">(</span><span class="n">custo_indel</span><span class="p">,</span> <span class="s2">"custo_indel"</span><span class="p">)</span>
+    <span class="n">linha</span> <span class="o">=</span> <span class="p">[</span><span class="n">j</span> <span class="o">*</span> <span class="n">indel</span> <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">s2</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)]</span>
+    <span class="k">for</span> <span class="n">simbolo</span> <span class="ow">in</span> <span class="n">s1</span><span class="p">:</span>
+        <span class="n">linha</span> <span class="o">=</span> <span class="n">_linha_seguinte</span><span class="p">(</span><span class="n">linha</span><span class="p">,</span> <span class="n">simbolo</span><span class="p">,</span> <span class="n">s2</span><span class="p">,</span> <span class="n">subst</span><span class="p">,</span> <span class="n">indel</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">linha</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span></div>
+
+
+
+<div class="viewcode-block" id="distancia_alinhamento">
+<a class="viewcode-back" href="../../api.html#bioinf.filogenia.distancia_alinhamento">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">distancia_alinhamento</span><span class="p">(</span>
+    <span class="n">seq1</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">seq2</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">matriz_subst</span><span class="p">:</span> <span class="n">MatrizSubst</span><span class="p">,</span> <span class="n">gap</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="o">-</span><span class="mi">8</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Distância derivada do alinhamento global de duas sequências.</span>
+
+<span class="sd">    Faz-se o alinhamento global (Needleman-Wunsch) e conta-se o número de</span>
+<span class="sd">    colunas em que os símbolos diferem (substituições e gaps).</span>
+
+<span class="sd">    Note:</span>
+<span class="sd">        Se houver vários alinhamentos ótimos, o resultado depende do critério</span>
+<span class="sd">        de desempate de :func:`bioinf.alinhamento.alinhamento_global`.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq1 (str): Primeira sequência.</span>
+<span class="sd">        seq2 (str): Segunda sequência.</span>
+<span class="sd">        matriz_subst (dict): Matriz de substituição (ver</span>
+<span class="sd">            :mod:`bioinf.matrizes`).</span>
+<span class="sd">        gap (float): Penalização de gap linear (``int`` ou ``float``,</span>
+<span class="sd">            finito e não positivo). Default: -8.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        int: Número de colunas diferentes no alinhamento.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se os argumentos tiverem tipo inválido.</span>
+<span class="sd">        ValueError: Se as sequências forem vazias ou tiverem símbolos fora</span>
+<span class="sd">            da matriz, ou se a matriz ou o gap forem inválidos.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; from bioinf.matrizes import blosum62</span>
+<span class="sd">        &gt;&gt;&gt; distancia_alinhamento("HEAG", "HAG", blosum62)</span>
+<span class="sd">        1</span>
+<span class="sd">    """</span>
+    <span class="n">alinhada1</span><span class="p">,</span> <span class="n">alinhada2</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">alinhamento_global</span><span class="p">(</span>
+        <span class="n">seq1</span><span class="p">,</span> <span class="n">seq2</span><span class="p">,</span> <span class="n">matriz_subst</span><span class="p">,</span> <span class="n">gap</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="nb">sum</span><span class="p">(</span><span class="n">x</span> <span class="o">!=</span> <span class="n">y</span> <span class="k">for</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">alinhada1</span><span class="p">,</span> <span class="n">alinhada2</span><span class="p">))</span></div>
+
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_validar_sequencias</span><span class="p">(</span><span class="n">seqs</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Valida o dicionário nome -&gt; sequência (pelo menos duas sequências)."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">seqs</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"seqs deve ser um dicionário nome -&gt; sequência."</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">seqs</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"São precisas pelo menos duas sequências."</span><span class="p">)</span>
+    <span class="k">return</span> <span class="p">{</span>
+        <span class="n">_validar_nome</span><span class="p">(</span><span class="n">nome</span><span class="p">):</span> <span class="n">_normalizar_seq</span><span class="p">(</span><span class="n">seq</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"A sequência '</span><span class="si">{</span><span class="n">nome</span><span class="si">}</span><span class="s2">'"</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">nome</span><span class="p">,</span> <span class="n">seq</span> <span class="ow">in</span> <span class="n">seqs</span><span class="o">.</span><span class="n">items</span><span class="p">()</span>
+    <span class="p">}</span>
+
+
+<div class="viewcode-block" id="matriz_distancias">
+<a class="viewcode-back" href="../../api.html#bioinf.filogenia.matriz_distancias">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">matriz_distancias</span><span class="p">(</span>
+    <span class="n">seqs</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">],</span>
+    <span class="n">distancia</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">],</span> <span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="n">distancia_edicao</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">MatrizDist</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Calcula a matriz de distâncias entre todas as sequências.</span>
+
+<span class="sd">    A matriz é simétrica por construção (cada par é calculado uma só vez) e</span>
+<span class="sd">    não inclui a diagonal.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seqs (Mapping[str, str]): Sequências indexadas pelo nome (pelo menos</span>
+<span class="sd">            duas).</span>
+<span class="sd">        distancia (Callable): Função ``f(seq_a, seq_b) -&gt; número`` com as</span>
+<span class="sd">            sequências em maiúsculas. Default: :func:`distancia_edicao`.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Dict[str, Dict[str, float]]: ``matriz[a][b]`` para ``a != b``.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seqs`` não for um dicionário, se ``distancia`` não</span>
+<span class="sd">            for chamável ou devolver algo que não seja um número, ou se os</span>
+<span class="sd">            nomes ou as sequências não forem strings.</span>
+<span class="sd">        ValueError: Se houver menos de duas sequências, nomes inválidos,</span>
+<span class="sd">            sequências vazias ou distâncias negativas ou não finitas.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; D = matriz_distancias({"a": "ACGT", "b": "ACCT", "c": "AGGT"})</span>
+<span class="sd">        &gt;&gt;&gt; D["a"]["b"], D["b"]["c"]</span>
+<span class="sd">        (1, 2)</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">callable</span><span class="p">(</span><span class="n">distancia</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"distancia deve ser uma função."</span><span class="p">)</span>
+    <span class="n">validas</span> <span class="o">=</span> <span class="n">_validar_sequencias</span><span class="p">(</span><span class="n">seqs</span><span class="p">)</span>
+    <span class="n">matriz</span><span class="p">:</span> <span class="n">MatrizDist</span> <span class="o">=</span> <span class="p">{</span><span class="n">nome</span><span class="p">:</span> <span class="p">{}</span> <span class="k">for</span> <span class="n">nome</span> <span class="ow">in</span> <span class="n">validas</span><span class="p">}</span>
+    <span class="k">for</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="ow">in</span> <span class="n">combinations</span><span class="p">(</span><span class="n">validas</span><span class="p">,</span> <span class="mi">2</span><span class="p">):</span>
+        <span class="n">valor</span> <span class="o">=</span> <span class="n">_validar_numero</span><span class="p">(</span>
+            <span class="n">distancia</span><span class="p">(</span><span class="n">validas</span><span class="p">[</span><span class="n">a</span><span class="p">],</span> <span class="n">validas</span><span class="p">[</span><span class="n">b</span><span class="p">]),</span> <span class="sa">f</span><span class="s2">"A distância </span><span class="si">{</span><span class="n">a</span><span class="si">}</span><span class="s2">-</span><span class="si">{</span><span class="n">b</span><span class="si">}</span><span class="s2">"</span>
+        <span class="p">)</span>
+        <span class="n">matriz</span><span class="p">[</span><span class="n">a</span><span class="p">][</span><span class="n">b</span><span class="p">]</span> <span class="o">=</span> <span class="n">matriz</span><span class="p">[</span><span class="n">b</span><span class="p">][</span><span class="n">a</span><span class="p">]</span> <span class="o">=</span> <span class="n">valor</span>
+    <span class="k">return</span> <span class="n">matriz</span></div>
+
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Árvore binária enraizada</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_formatar</span><span class="p">(</span><span class="n">valor</span><span class="p">:</span> <span class="nb">float</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Formata um comprimento de ramo (até 10 algarismos significativos)."""</span>
+    <span class="k">return</span> <span class="nb">format</span><span class="p">(</span><span class="n">valor</span><span class="p">,</span> <span class="s2">".10g"</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_validar_filhos</span><span class="p">(</span><span class="n">esquerda</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">direita</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Exige dois filhos do tipo :class:`Arvore` com folhas distintas."""</span>
+    <span class="k">for</span> <span class="n">filho</span> <span class="ow">in</span> <span class="p">(</span><span class="n">esquerda</span><span class="p">,</span> <span class="n">direita</span><span class="p">):</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">filho</span><span class="p">,</span> <span class="n">Arvore</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+                <span class="s2">"Um nó interno precisa de dois filhos do tipo Arvore."</span>
+            <span class="p">)</span>
+    <span class="n">repetidas</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="n">esquerda</span><span class="o">.</span><span class="n">folhas</span><span class="p">())</span> <span class="o">&amp;</span> <span class="nb">set</span><span class="p">(</span><span class="n">direita</span><span class="o">.</span><span class="n">folhas</span><span class="p">())</span>
+    <span class="k">if</span> <span class="n">repetidas</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"Folhas repetidas na árvore: </span><span class="si">{</span><span class="s1">', '</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="nb">sorted</span><span class="p">(</span><span class="n">repetidas</span><span class="p">))</span><span class="si">}</span><span class="s2">."</span>
+        <span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_altura_do_no</span><span class="p">(</span><span class="n">altura</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">esquerda</span><span class="p">:</span> <span class="s2">"Arvore"</span><span class="p">,</span> <span class="n">direita</span><span class="p">:</span> <span class="s2">"Arvore"</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Valida a altura de um nó interno (nunca abaixo da dos filhos)."""</span>
+    <span class="n">valor</span> <span class="o">=</span> <span class="n">_validar_numero</span><span class="p">(</span><span class="n">altura</span><span class="p">,</span> <span class="s2">"A altura"</span><span class="p">)</span>
+    <span class="n">minimo</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">esquerda</span><span class="o">.</span><span class="n">altura</span><span class="p">,</span> <span class="n">direita</span><span class="o">.</span><span class="n">altura</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">valor</span> <span class="o">&gt;=</span> <span class="n">minimo</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">valor</span>
+    <span class="k">if</span> <span class="n">_quase_iguais</span><span class="p">(</span><span class="n">valor</span><span class="p">,</span> <span class="n">minimo</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">minimo</span>
+    <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"A altura de um nó não pode ser inferior à dos filhos."</span><span class="p">)</span>
+
+
+<div class="viewcode-block" id="Arvore">
+<a class="viewcode-back" href="../../api.html#bioinf.filogenia.Arvore">[documentos]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">Arvore</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Nó de uma árvore binária enraizada, com alturas (ultramétrica).</span>
+
+<span class="sd">    Uma **folha** tem nome e altura 0. Um **nó interno** tem dois filhos e</span>
+<span class="sd">    uma altura não inferior à dos filhos; o comprimento do ramo para cada</span>
+<span class="sd">    filho é a diferença de alturas. A própria raiz representa a árvore.</span>
+
+<span class="sd">    Attributes:</span>
+<span class="sd">        nome (Optional[str]): Nome da folha (``None`` nos nós internos).</span>
+<span class="sd">        esquerda (Optional[Arvore]): Filho da esquerda.</span>
+<span class="sd">        direita (Optional[Arvore]): Filho da direita.</span>
+<span class="sd">        altura (float): Altura do nó.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        nome (Optional[str]): Nome, só para folhas.</span>
+<span class="sd">        esquerda (Optional[Arvore]): Filho da esquerda, só para nós internos.</span>
+<span class="sd">        direita (Optional[Arvore]): Filho da direita, só para nós internos.</span>
+<span class="sd">        altura (float): Altura do nó (0 nas folhas). Default: 0.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se o nome não for uma string, os filhos não forem</span>
+<span class="sd">            :class:`Arvore` (ou faltar um deles) ou a altura não for um</span>
+<span class="sd">            número.</span>
+<span class="sd">        ValueError: Se uma folha tiver nome inválido ou altura diferente de</span>
+<span class="sd">            0, se um nó interno tiver nome, se a altura for negativa ou</span>
+<span class="sd">            inferior à dos filhos, ou se houver folhas repetidas.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; a = Arvore.juntar(Arvore.folha("x"), Arvore.folha("y"), 1.5)</span>
+<span class="sd">        &gt;&gt;&gt; a.newick()</span>
+<span class="sd">        '(x:1.5,y:1.5);'</span>
+<span class="sd">        &gt;&gt;&gt; a.distancia("x", "y")</span>
+<span class="sd">        3.0</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">nome</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">esquerda</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="s2">"Arvore"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">direita</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="s2">"Arvore"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">altura</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
+    <span class="p">):</span>
+        <span class="k">if</span> <span class="n">esquerda</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">direita</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_iniciar_folha</span><span class="p">(</span><span class="n">nome</span><span class="p">,</span> <span class="n">altura</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_iniciar_no</span><span class="p">(</span><span class="n">nome</span><span class="p">,</span> <span class="n">esquerda</span><span class="p">,</span> <span class="n">direita</span><span class="p">,</span> <span class="n">altura</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_iniciar_folha</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">nome</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">altura</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Inicializa uma folha (altura 0)."""</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">nome</span> <span class="o">=</span> <span class="n">_validar_nome</span><span class="p">(</span><span class="n">nome</span><span class="p">,</span> <span class="s2">"O nome da folha"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">_validar_numero</span><span class="p">(</span><span class="n">altura</span><span class="p">,</span> <span class="s2">"A altura"</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Uma folha tem altura 0."</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">esquerda</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">direita</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">altura</span> <span class="o">=</span> <span class="mf">0.0</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_n_folhas</span> <span class="o">=</span> <span class="mi">1</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_iniciar_no</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">nome</span><span class="p">,</span> <span class="n">esquerda</span><span class="p">,</span> <span class="n">direita</span><span class="p">,</span> <span class="n">altura</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Inicializa um nó interno com dois filhos."""</span>
+        <span class="k">if</span> <span class="n">nome</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Um nó interno não tem nome."</span><span class="p">)</span>
+        <span class="n">_validar_filhos</span><span class="p">(</span><span class="n">esquerda</span><span class="p">,</span> <span class="n">direita</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">nome</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">esquerda</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">direita</span> <span class="o">=</span> <span class="n">esquerda</span><span class="p">,</span> <span class="n">direita</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">altura</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">_altura_do_no</span><span class="p">(</span><span class="n">altura</span><span class="p">,</span> <span class="n">esquerda</span><span class="p">,</span> <span class="n">direita</span><span class="p">))</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_n_folhas</span> <span class="o">=</span> <span class="n">esquerda</span><span class="o">.</span><span class="n">n_folhas</span> <span class="o">+</span> <span class="n">direita</span><span class="o">.</span><span class="n">n_folhas</span>
+
+<div class="viewcode-block" id="Arvore.folha">
+<a class="viewcode-back" href="../../api.html#bioinf.filogenia.Arvore.folha">[documentos]</a>
+    <span class="nd">@classmethod</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">folha</span><span class="p">(</span><span class="bp">cls</span><span class="p">,</span> <span class="n">nome</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"Arvore"</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Cria uma folha.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            nome (str): Nome da folha (ver as convenções do módulo).</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Arvore: Folha com altura 0.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            TypeError: Se ``nome`` não for uma string.</span>
+<span class="sd">            ValueError: Se ``nome`` for vazio ou tiver carateres reservados.</span>
+
+<span class="sd">        Example:</span>
+<span class="sd">            &gt;&gt;&gt; Arvore.folha("s1").newick()</span>
+<span class="sd">            's1;'</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="bp">cls</span><span class="p">(</span><span class="n">nome</span><span class="o">=</span><span class="n">nome</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="Arvore.juntar">
+<a class="viewcode-back" href="../../api.html#bioinf.filogenia.Arvore.juntar">[documentos]</a>
+    <span class="nd">@classmethod</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">juntar</span><span class="p">(</span>
+        <span class="bp">cls</span><span class="p">,</span> <span class="n">esquerda</span><span class="p">:</span> <span class="s2">"Arvore"</span><span class="p">,</span> <span class="n">direita</span><span class="p">:</span> <span class="s2">"Arvore"</span><span class="p">,</span> <span class="n">altura</span><span class="p">:</span> <span class="nb">float</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"Arvore"</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Cria um nó interno que une duas árvores.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            esquerda (Arvore): Filho da esquerda.</span>
+<span class="sd">            direita (Arvore): Filho da direita.</span>
+<span class="sd">            altura (float): Altura do novo nó (&gt;= à dos filhos).</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Arvore: Nó interno.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            TypeError: Se os filhos não forem :class:`Arvore` ou a altura</span>
+<span class="sd">                não for um número.</span>
+<span class="sd">            ValueError: Se a altura for negativa ou inferior à dos filhos,</span>
+<span class="sd">                ou se as árvores partilharem folhas.</span>
+
+<span class="sd">        Example:</span>
+<span class="sd">            &gt;&gt;&gt; a = Arvore.juntar(Arvore.folha("a"), Arvore.folha("b"), 1)</span>
+<span class="sd">            &gt;&gt;&gt; a.altura</span>
+<span class="sd">            1.0</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="bp">cls</span><span class="p">(</span><span class="n">esquerda</span><span class="o">=</span><span class="n">esquerda</span><span class="p">,</span> <span class="n">direita</span><span class="o">=</span><span class="n">direita</span><span class="p">,</span> <span class="n">altura</span><span class="o">=</span><span class="n">altura</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="Arvore.e_folha">
+<a class="viewcode-back" href="../../api.html#bioinf.filogenia.Arvore.e_folha">[documentos]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">e_folha</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Indica se o nó é uma folha.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            bool: ``True`` para folhas.</span>
+
+<span class="sd">        Example:</span>
+<span class="sd">            &gt;&gt;&gt; Arvore.folha("a").e_folha()</span>
+<span class="sd">            True</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">esquerda</span> <span class="ow">is</span> <span class="kc">None</span></div>
+
+
+    <span class="nd">@property</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">n_folhas</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Número de folhas da (sub)árvore.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            int: Número de folhas (1 numa folha).</span>
+
+<span class="sd">        Example:</span>
+<span class="sd">            &gt;&gt;&gt; a = Arvore.juntar(Arvore.folha("a"), Arvore.folha("b"), 1)</span>
+<span class="sd">            &gt;&gt;&gt; a.n_folhas</span>
+<span class="sd">            2</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_n_folhas</span>
+
+<div class="viewcode-block" id="Arvore.folhas">
+<a class="viewcode-back" href="../../api.html#bioinf.filogenia.Arvore.folhas">[documentos]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">folhas</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Nomes das folhas, da esquerda para a direita.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            List[str]: Nomes das folhas.</span>
+
+<span class="sd">        Example:</span>
+<span class="sd">            &gt;&gt;&gt; a = Arvore.juntar(Arvore.folha("a"), Arvore.folha("b"), 1)</span>
+<span class="sd">            &gt;&gt;&gt; a.folhas()</span>
+<span class="sd">            ['a', 'b']</span>
+<span class="sd">        """</span>
+        <span class="n">nomes</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="n">pilha</span> <span class="o">=</span> <span class="p">[</span><span class="bp">self</span><span class="p">]</span>
+        <span class="k">while</span> <span class="n">pilha</span><span class="p">:</span>
+            <span class="n">no</span> <span class="o">=</span> <span class="n">pilha</span><span class="o">.</span><span class="n">pop</span><span class="p">()</span>
+            <span class="k">if</span> <span class="n">no</span><span class="o">.</span><span class="n">e_folha</span><span class="p">():</span>
+                <span class="n">nomes</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">no</span><span class="o">.</span><span class="n">nome</span><span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">pilha</span><span class="o">.</span><span class="n">extend</span><span class="p">((</span><span class="n">no</span><span class="o">.</span><span class="n">direita</span><span class="p">,</span> <span class="n">no</span><span class="o">.</span><span class="n">esquerda</span><span class="p">))</span>
+        <span class="k">return</span> <span class="n">nomes</span></div>
+
+
+<div class="viewcode-block" id="Arvore.alturas_internas">
+<a class="viewcode-back" href="../../api.html#bioinf.filogenia.Arvore.alturas_internas">[documentos]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">alturas_internas</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">float</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Alturas dos nós internos, por ordem crescente.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            List[float]: Alturas (lista vazia numa folha).</span>
+
+<span class="sd">        Example:</span>
+<span class="sd">            &gt;&gt;&gt; a = Arvore.juntar(Arvore.folha("a"), Arvore.folha("b"), 1)</span>
+<span class="sd">            &gt;&gt;&gt; a.alturas_internas()</span>
+<span class="sd">            [1.0]</span>
+<span class="sd">        """</span>
+        <span class="n">alturas</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="n">pilha</span> <span class="o">=</span> <span class="p">[</span><span class="bp">self</span><span class="p">]</span>
+        <span class="k">while</span> <span class="n">pilha</span><span class="p">:</span>
+            <span class="n">no</span> <span class="o">=</span> <span class="n">pilha</span><span class="o">.</span><span class="n">pop</span><span class="p">()</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">no</span><span class="o">.</span><span class="n">e_folha</span><span class="p">():</span>
+                <span class="n">alturas</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">no</span><span class="o">.</span><span class="n">altura</span><span class="p">)</span>
+                <span class="n">pilha</span><span class="o">.</span><span class="n">extend</span><span class="p">((</span><span class="n">no</span><span class="o">.</span><span class="n">esquerda</span><span class="p">,</span> <span class="n">no</span><span class="o">.</span><span class="n">direita</span><span class="p">))</span>
+        <span class="k">return</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">alturas</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="Arvore.como_tuplo">
+<a class="viewcode-back" href="../../api.html#bioinf.filogenia.Arvore.como_tuplo">[documentos]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">como_tuplo</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Estrutura</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Estrutura aninhada de tuplos, como nas aulas.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            Union[str, tuple]: Nome (folha) ou par ``(esquerda, direita)``.</span>
+
+<span class="sd">        Example:</span>
+<span class="sd">            &gt;&gt;&gt; a = Arvore.juntar(Arvore.folha("a"), Arvore.folha("b"), 1)</span>
+<span class="sd">            &gt;&gt;&gt; a.como_tuplo()</span>
+<span class="sd">            ('a', 'b')</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">e_folha</span><span class="p">():</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">nome</span>
+        <span class="k">return</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">esquerda</span><span class="o">.</span><span class="n">como_tuplo</span><span class="p">(),</span> <span class="bp">self</span><span class="o">.</span><span class="n">direita</span><span class="o">.</span><span class="n">como_tuplo</span><span class="p">())</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_newick_no</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Newick do nó, sem ponto e vírgula final."""</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">e_folha</span><span class="p">():</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">nome</span>
+        <span class="n">partes</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">filho</span><span class="o">.</span><span class="n">_newick_no</span><span class="p">()</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="n">_formatar</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">altura</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">filho</span><span class="o">.</span><span class="n">altura</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span>
+            <span class="k">for</span> <span class="n">filho</span> <span class="ow">in</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">esquerda</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">direita</span><span class="p">)</span>
+        <span class="p">]</span>
+        <span class="k">return</span> <span class="s2">"("</span> <span class="o">+</span> <span class="s2">","</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">partes</span><span class="p">)</span> <span class="o">+</span> <span class="s2">")"</span>
+
+<div class="viewcode-block" id="Arvore.newick">
+<a class="viewcode-back" href="../../api.html#bioinf.filogenia.Arvore.newick">[documentos]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">newick</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Representação em formato Newick, com comprimentos de ramo.</span>
+
+<span class="sd">        O comprimento de cada ramo é a diferença de alturas entre o pai e</span>
+<span class="sd">        o filho, com até 10 algarismos significativos. A raiz não tem ramo.</span>
+
+<span class="sd">        Note:</span>
+<span class="sd">            A implementação é recursiva: árvores com mais de cerca de 900</span>
+<span class="sd">            níveis excedem o limite de recursão do Python.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            str: Texto Newick terminado em ``;``.</span>
+
+<span class="sd">        Example:</span>
+<span class="sd">            &gt;&gt;&gt; a = Arvore.juntar(Arvore.folha("a"), Arvore.folha("b"), 1)</span>
+<span class="sd">            &gt;&gt;&gt; a.newick()</span>
+<span class="sd">            '(a:1,b:1);'</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_newick_no</span><span class="p">()</span> <span class="o">+</span> <span class="s2">";"</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_caminho_da_raiz</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">nome</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="s2">"Arvore"</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Nós desde esta raiz até à folha ``nome`` (inclusive)."""</span>
+        <span class="n">_validar_nome</span><span class="p">(</span><span class="n">nome</span><span class="p">,</span> <span class="s2">"O nome da folha"</span><span class="p">)</span>
+        <span class="n">pilha</span> <span class="o">=</span> <span class="p">[(</span><span class="bp">self</span><span class="p">,</span> <span class="p">[</span><span class="bp">self</span><span class="p">])]</span>
+        <span class="k">while</span> <span class="n">pilha</span><span class="p">:</span>
+            <span class="n">no</span><span class="p">,</span> <span class="n">caminho</span> <span class="o">=</span> <span class="n">pilha</span><span class="o">.</span><span class="n">pop</span><span class="p">()</span>
+            <span class="k">if</span> <span class="n">no</span><span class="o">.</span><span class="n">e_folha</span><span class="p">()</span> <span class="ow">and</span> <span class="n">no</span><span class="o">.</span><span class="n">nome</span> <span class="o">==</span> <span class="n">nome</span><span class="p">:</span>
+                <span class="k">return</span> <span class="n">caminho</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">no</span><span class="o">.</span><span class="n">e_folha</span><span class="p">():</span>
+                <span class="k">for</span> <span class="n">filho</span> <span class="ow">in</span> <span class="p">(</span><span class="n">no</span><span class="o">.</span><span class="n">direita</span><span class="p">,</span> <span class="n">no</span><span class="o">.</span><span class="n">esquerda</span><span class="p">):</span>
+                    <span class="n">pilha</span><span class="o">.</span><span class="n">append</span><span class="p">((</span><span class="n">filho</span><span class="p">,</span> <span class="n">caminho</span> <span class="o">+</span> <span class="p">[</span><span class="n">filho</span><span class="p">]))</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"A folha </span><span class="si">{</span><span class="n">nome</span><span class="si">!r}</span><span class="s2"> não existe na árvore."</span><span class="p">)</span>
+
+<div class="viewcode-block" id="Arvore.caminho">
+<a class="viewcode-back" href="../../api.html#bioinf.filogenia.Arvore.caminho">[documentos]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">caminho</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">folha_a</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">folha_b</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="s2">"Arvore"</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Nós do caminho entre duas folhas, passando pelo seu ancestral.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            folha_a (str): Nome da primeira folha.</span>
+<span class="sd">            folha_b (str): Nome da segunda folha.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            List[Arvore]: Nós de ``folha_a`` até ``folha_b``; se forem a</span>
+<span class="sd">            mesma folha, só essa folha.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            TypeError: Se um nome não for uma string.</span>
+<span class="sd">            ValueError: Se um nome for inválido ou não existir na árvore.</span>
+
+<span class="sd">        Example:</span>
+<span class="sd">            &gt;&gt;&gt; a = Arvore.juntar(Arvore.folha("a"), Arvore.folha("b"), 1)</span>
+<span class="sd">            &gt;&gt;&gt; [no.nome for no in a.caminho("a", "b")]</span>
+<span class="sd">            ['a', None, 'b']</span>
+<span class="sd">        """</span>
+        <span class="n">da_raiz_a</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_caminho_da_raiz</span><span class="p">(</span><span class="n">folha_a</span><span class="p">)</span>
+        <span class="n">da_raiz_b</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_caminho_da_raiz</span><span class="p">(</span><span class="n">folha_b</span><span class="p">)</span>
+        <span class="n">comuns</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="mi">1</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="n">takewhile</span><span class="p">(</span>
+            <span class="k">lambda</span> <span class="n">par</span><span class="p">:</span> <span class="n">par</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="ow">is</span> <span class="n">par</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="nb">zip</span><span class="p">(</span><span class="n">da_raiz_a</span><span class="p">,</span> <span class="n">da_raiz_b</span><span class="p">)</span>
+        <span class="p">))</span>
+        <span class="n">subida</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="nb">reversed</span><span class="p">(</span><span class="n">da_raiz_a</span><span class="p">[</span><span class="n">comuns</span> <span class="o">-</span> <span class="mi">1</span><span class="p">:]))</span>
+        <span class="k">return</span> <span class="n">subida</span> <span class="o">+</span> <span class="n">da_raiz_b</span><span class="p">[</span><span class="n">comuns</span><span class="p">:]</span></div>
+
+
+<div class="viewcode-block" id="Arvore.distancia">
+<a class="viewcode-back" href="../../api.html#bioinf.filogenia.Arvore.distancia">[documentos]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">distancia</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">folha_a</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">folha_b</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Distância entre duas folhas (soma dos ramos do caminho).</span>
+
+<span class="sd">        Numa árvore ultramétrica é o dobro da altura do ancestral comum.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            folha_a (str): Nome da primeira folha.</span>
+<span class="sd">            folha_b (str): Nome da segunda folha.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            float: Comprimento do caminho (0 se for a mesma folha).</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            TypeError: Se um nome não for uma string.</span>
+<span class="sd">            ValueError: Se um nome for inválido ou não existir na árvore.</span>
+
+<span class="sd">        Example:</span>
+<span class="sd">            &gt;&gt;&gt; a = Arvore.juntar(Arvore.folha("a"), Arvore.folha("b"), 2)</span>
+<span class="sd">            &gt;&gt;&gt; a.distancia("a", "b")</span>
+<span class="sd">            4.0</span>
+<span class="sd">        """</span>
+        <span class="n">no_a</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">caminho</span><span class="p">(</span><span class="n">folha_a</span><span class="p">,</span> <span class="n">folha_b</span><span class="p">)</span>
+        <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="nb">sum</span><span class="p">(</span>
+            <span class="nb">abs</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">altura</span> <span class="o">-</span> <span class="n">y</span><span class="o">.</span><span class="n">altura</span><span class="p">)</span> <span class="k">for</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">no_a</span><span class="p">,</span> <span class="n">no_a</span><span class="p">[</span><span class="mi">1</span><span class="p">:])</span>
+        <span class="p">))</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__repr__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Representação: o Newick da árvore."""</span>
+        <span class="k">return</span> <span class="sa">f</span><span class="s2">"Arvore(</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">newick</span><span class="p">()</span><span class="si">!r}</span><span class="s2">)"</span></div>
+
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># UPGMA</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_linha_de_distancias</span><span class="p">(</span><span class="n">nome</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">linha</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">nomes</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]):</span>
+<span class="w">    </span><span class="sd">"""Valida e limpa a linha de um taxon (sem a diagonal)."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">linha</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"A linha '</span><span class="si">{</span><span class="n">nome</span><span class="si">}</span><span class="s2">' da matriz deve ser um dicionário."</span><span class="p">)</span>
+    <span class="n">limpa</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="n">outro</span><span class="p">:</span> <span class="n">_validar_numero</span><span class="p">(</span><span class="n">valor</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"A distância </span><span class="si">{</span><span class="n">nome</span><span class="si">}</span><span class="s2">-</span><span class="si">{</span><span class="n">outro</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">outro</span><span class="p">,</span> <span class="n">valor</span> <span class="ow">in</span> <span class="n">linha</span><span class="o">.</span><span class="n">items</span><span class="p">()</span> <span class="k">if</span> <span class="n">outro</span> <span class="o">!=</span> <span class="n">nome</span>
+    <span class="p">}</span>
+    <span class="k">if</span> <span class="nb">set</span><span class="p">(</span><span class="n">limpa</span><span class="p">)</span> <span class="o">!=</span> <span class="nb">set</span><span class="p">(</span><span class="n">nomes</span><span class="p">)</span> <span class="o">-</span> <span class="p">{</span><span class="n">nome</span><span class="p">}:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"A linha '</span><span class="si">{</span><span class="n">nome</span><span class="si">}</span><span class="s2">' não tem distâncias para todos os outros taxa."</span>
+        <span class="p">)</span>
+    <span class="k">if</span> <span class="n">linha</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">nome</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"A distância de '</span><span class="si">{</span><span class="n">nome</span><span class="si">}</span><span class="s2">' a si própria deve ser 0."</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">limpa</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_validar_matriz</span><span class="p">(</span><span class="n">matriz</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span> <span class="n">MatrizDist</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Valida a matriz de distâncias e devolve nomes e linhas limpas."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">matriz</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"A matriz de distâncias deve ser um dicionário."</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">matriz</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"São precisos pelo menos dois taxa."</span><span class="p">)</span>
+    <span class="n">nomes</span> <span class="o">=</span> <span class="p">[</span><span class="n">_validar_nome</span><span class="p">(</span><span class="n">nome</span><span class="p">,</span> <span class="s2">"O nome do taxon"</span><span class="p">)</span> <span class="k">for</span> <span class="n">nome</span> <span class="ow">in</span> <span class="n">matriz</span><span class="p">]</span>
+    <span class="n">limpa</span> <span class="o">=</span> <span class="p">{</span><span class="n">n</span><span class="p">:</span> <span class="n">_linha_de_distancias</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">matriz</span><span class="p">[</span><span class="n">n</span><span class="p">],</span> <span class="n">nomes</span><span class="p">)</span> <span class="k">for</span> <span class="n">n</span> <span class="ow">in</span> <span class="n">nomes</span><span class="p">}</span>
+    <span class="k">for</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="ow">in</span> <span class="n">combinations</span><span class="p">(</span><span class="n">nomes</span><span class="p">,</span> <span class="mi">2</span><span class="p">):</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">_quase_iguais</span><span class="p">(</span><span class="n">limpa</span><span class="p">[</span><span class="n">a</span><span class="p">][</span><span class="n">b</span><span class="p">],</span> <span class="n">limpa</span><span class="p">[</span><span class="n">b</span><span class="p">][</span><span class="n">a</span><span class="p">]):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"A matriz não é simétrica em (</span><span class="si">{</span><span class="n">a</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">b</span><span class="si">}</span><span class="s2">)."</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">nomes</span><span class="p">,</span> <span class="n">limpa</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_estado_inicial</span><span class="p">(</span><span class="n">nomes</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span> <span class="n">dist</span><span class="p">:</span> <span class="n">MatrizDist</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Cria as folhas e a matriz indexada por números inteiros."""</span>
+    <span class="n">ids</span> <span class="o">=</span> <span class="p">{</span><span class="n">nome</span><span class="p">:</span> <span class="n">i</span> <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">nome</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">nomes</span><span class="p">)}</span>
+    <span class="n">arvores</span> <span class="o">=</span> <span class="p">{</span><span class="n">ids</span><span class="p">[</span><span class="n">nome</span><span class="p">]:</span> <span class="n">Arvore</span><span class="o">.</span><span class="n">folha</span><span class="p">(</span><span class="n">nome</span><span class="p">)</span> <span class="k">for</span> <span class="n">nome</span> <span class="ow">in</span> <span class="n">nomes</span><span class="p">}</span>
+    <span class="n">matriz</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="n">ids</span><span class="p">[</span><span class="n">a</span><span class="p">]:</span> <span class="p">{</span><span class="n">ids</span><span class="p">[</span><span class="n">b</span><span class="p">]:</span> <span class="n">d</span> <span class="k">for</span> <span class="n">b</span><span class="p">,</span> <span class="n">d</span> <span class="ow">in</span> <span class="n">linha</span><span class="o">.</span><span class="n">items</span><span class="p">()}</span>
+        <span class="k">for</span> <span class="n">a</span><span class="p">,</span> <span class="n">linha</span> <span class="ow">in</span> <span class="n">dist</span><span class="o">.</span><span class="n">items</span><span class="p">()</span>
+    <span class="p">}</span>
+    <span class="k">return</span> <span class="nb">list</span><span class="p">(</span><span class="n">arvores</span><span class="p">),</span> <span class="n">arvores</span><span class="p">,</span> <span class="n">matriz</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_par_mais_proximo</span><span class="p">(</span><span class="n">ativos</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">],</span> <span class="n">matriz</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">int</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Par de clusters mais próximo (o primeiro, em caso de empate)."""</span>
+    <span class="n">pares</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">combinations</span><span class="p">(</span><span class="n">ativos</span><span class="p">,</span> <span class="mi">2</span><span class="p">))</span>
+    <span class="n">menor</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">matriz</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="n">j</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">j</span> <span class="ow">in</span> <span class="n">pares</span><span class="p">)</span>
+    <span class="k">return</span> <span class="nb">next</span><span class="p">(</span>
+        <span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">)</span> <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">j</span> <span class="ow">in</span> <span class="n">pares</span> <span class="k">if</span> <span class="n">_quase_iguais</span><span class="p">(</span><span class="n">matriz</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="n">j</span><span class="p">],</span> <span class="n">menor</span><span class="p">)</span>
+    <span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_remover</span><span class="p">(</span><span class="n">cluster</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">ativos</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">],</span> <span class="n">arvores</span><span class="p">,</span> <span class="n">matriz</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Retira um cluster do estado do algoritmo."""</span>
+    <span class="n">ativos</span><span class="o">.</span><span class="n">remove</span><span class="p">(</span><span class="n">cluster</span><span class="p">)</span>
+    <span class="k">del</span> <span class="n">arvores</span><span class="p">[</span><span class="n">cluster</span><span class="p">]</span>
+    <span class="k">del</span> <span class="n">matriz</span><span class="p">[</span><span class="n">cluster</span><span class="p">]</span>
+    <span class="k">for</span> <span class="n">linha</span> <span class="ow">in</span> <span class="n">matriz</span><span class="o">.</span><span class="n">values</span><span class="p">():</span>
+        <span class="n">linha</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">cluster</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_fundir</span><span class="p">(</span>
+    <span class="n">ativos</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">],</span> <span class="n">arvores</span><span class="p">,</span> <span class="n">matriz</span><span class="p">,</span> <span class="n">i</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">j</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">ponderado</span><span class="p">:</span> <span class="nb">bool</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Funde os clusters ``i`` e ``j`` e atualiza as distâncias.</span>
+
+<span class="sd">    Com ``ponderado`` (UPGMA) os pesos são os números de folhas dos</span>
+<span class="sd">    clusters; sem ele (WPGMA) os dois pesos são iguais.</span>
+<span class="sd">    """</span>
+    <span class="n">ni</span><span class="p">,</span> <span class="n">nj</span> <span class="o">=</span> <span class="n">arvores</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">n_folhas</span><span class="p">,</span> <span class="n">arvores</span><span class="p">[</span><span class="n">j</span><span class="p">]</span><span class="o">.</span><span class="n">n_folhas</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">ponderado</span><span class="p">:</span>
+        <span class="n">ni</span> <span class="o">=</span> <span class="n">nj</span> <span class="o">=</span> <span class="mi">1</span>
+    <span class="n">novo</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">matriz</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span>
+    <span class="n">arvores</span><span class="p">[</span><span class="n">novo</span><span class="p">]</span> <span class="o">=</span> <span class="n">Arvore</span><span class="o">.</span><span class="n">juntar</span><span class="p">(</span><span class="n">arvores</span><span class="p">[</span><span class="n">i</span><span class="p">],</span> <span class="n">arvores</span><span class="p">[</span><span class="n">j</span><span class="p">],</span> <span class="n">matriz</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="n">j</span><span class="p">]</span> <span class="o">/</span> <span class="mi">2</span><span class="p">)</span>
+    <span class="n">matriz</span><span class="p">[</span><span class="n">novo</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">ativos</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">k</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">):</span>
+            <span class="n">media</span> <span class="o">=</span> <span class="p">(</span><span class="n">ni</span> <span class="o">*</span> <span class="n">matriz</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="n">k</span><span class="p">]</span> <span class="o">+</span> <span class="n">nj</span> <span class="o">*</span> <span class="n">matriz</span><span class="p">[</span><span class="n">j</span><span class="p">][</span><span class="n">k</span><span class="p">])</span> <span class="o">/</span> <span class="p">(</span><span class="n">ni</span> <span class="o">+</span> <span class="n">nj</span><span class="p">)</span>
+            <span class="n">matriz</span><span class="p">[</span><span class="n">novo</span><span class="p">][</span><span class="n">k</span><span class="p">]</span> <span class="o">=</span> <span class="n">matriz</span><span class="p">[</span><span class="n">k</span><span class="p">][</span><span class="n">novo</span><span class="p">]</span> <span class="o">=</span> <span class="n">media</span>
+    <span class="n">_remover</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="n">ativos</span><span class="p">,</span> <span class="n">arvores</span><span class="p">,</span> <span class="n">matriz</span><span class="p">)</span>
+    <span class="n">_remover</span><span class="p">(</span><span class="n">j</span><span class="p">,</span> <span class="n">ativos</span><span class="p">,</span> <span class="n">arvores</span><span class="p">,</span> <span class="n">matriz</span><span class="p">)</span>
+    <span class="n">ativos</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">novo</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_exigir_booleano</span><span class="p">(</span><span class="n">valor</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">nome</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Exige um ``bool`` (os inteiros 0 e 1 não são aceites)."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">valor</span><span class="p">,</span> <span class="nb">bool</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">nome</span><span class="si">}</span><span class="s2"> deve ser um bool, não </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">valor</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">."</span>
+        <span class="p">)</span>
+    <span class="k">return</span> <span class="n">valor</span>
+
+
+<div class="viewcode-block" id="upgma">
+<a class="viewcode-back" href="../../api.html#bioinf.filogenia.upgma">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">upgma</span><span class="p">(</span><span class="n">matriz</span><span class="p">:</span> <span class="n">MatrizDist</span><span class="p">,</span> <span class="n">ponderado</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Arvore</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Constrói a árvore filogenética pelo método UPGMA (ou WPGMA).</span>
+
+<span class="sd">    Em cada passo fundem-se os dois clusters mais próximos. Com</span>
+<span class="sd">    ``ponderado=True`` (UPGMA, por omissão) a distância do novo cluster</span>
+<span class="sd">    ``A+B`` a cada outro cluster ``K`` é a média ponderada pelo número de</span>
+<span class="sd">    folhas de cada um, ou seja, a média das distâncias entre todos os pares</span>
+<span class="sd">    de folhas:</span>
+
+<span class="sd">    ``d(A+B, K) = (|A| * d(A, K) + |B| * d(B, K)) / (|A| + |B|)``</span>
+
+<span class="sd">    Com ``ponderado=False`` (WPGMA) usa-se a média simples</span>
+<span class="sd">    ``(d(A, K) + d(B, K)) / 2``, que é a que o slide 22 das aulas aplica. As</span>
+<span class="sd">    duas variantes só diferem quando os clusters fundidos têm tamanhos</span>
+<span class="sd">    diferentes e coincidem em matrizes ultramétricas. A altura do nó criado é</span>
+<span class="sd">    metade da distância de fusão.</span>
+
+<span class="sd">    Note:</span>
+<span class="sd">        Na matriz do exemplo das aulas (``s1`` a ``s5``) a última fusão</span>
+<span class="sd">        ocorre a 6.5 (altura 3.25) com ``ponderado=True`` e a 6.125 (altura</span>
+<span class="sd">        3.0625) com ``ponderado=False``; a topologia é a mesma.</span>
+<span class="sd">        Critério de desempate: fundem-se os primeiros clusters da lista (as</span>
+<span class="sd">        folhas pela ordem da matriz, os clusters novos no fim), com</span>
+<span class="sd">        tolerância de arredondamento. O filho da esquerda é o primeiro.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        matriz (Dict[str, Dict[str, float]]): Matriz de distâncias simétrica</span>
+<span class="sd">            (ver :func:`matriz_distancias`); a diagonal pode faltar ou ser 0.</span>
+<span class="sd">            Não é modificada.</span>
+<span class="sd">        ponderado (bool): ``True`` para o UPGMA ponderado pelo número de</span>
+<span class="sd">            folhas; ``False`` para a média simples (WPGMA). Default: ``True``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Arvore: Raiz da árvore binária enraizada.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se a matriz ou as suas linhas não forem dicionários, se</span>
+<span class="sd">            os nomes ou as distâncias tiverem tipo inválido, ou se</span>
+<span class="sd">            ``ponderado`` não for um ``bool``.</span>
+<span class="sd">        ValueError: Se houver menos de dois taxa, nomes inválidos, linhas</span>
+<span class="sd">            incompletas, distâncias negativas ou não finitas, matriz</span>
+<span class="sd">            assimétrica ou diagonal não nula.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; D = matriz_distancias({"s1": "CCGTCTACGG", "s2": "CCGATCTAGG",</span>
+<span class="sd">        ...                        "s3": "CCTCATGTAG", "s4": "TCTAAGGAAG",</span>
+<span class="sd">        ...                        "s5": "ATAAGGGAAG"})</span>
+<span class="sd">        &gt;&gt;&gt; arvore = upgma(D)</span>
+<span class="sd">        &gt;&gt;&gt; arvore.newick()</span>
+<span class="sd">        '((s4:1.5,s5:1.5):1.75,(s3:2.25,(s1:1,s2:1):1.25):1);'</span>
+<span class="sd">        &gt;&gt;&gt; arvore.alturas_internas()</span>
+<span class="sd">        [1.0, 1.5, 2.25, 3.25]</span>
+<span class="sd">        &gt;&gt;&gt; upgma(D, ponderado=False).alturas_internas()</span>
+<span class="sd">        [1.0, 1.5, 2.25, 3.0625]</span>
+<span class="sd">    """</span>
+    <span class="n">_exigir_booleano</span><span class="p">(</span><span class="n">ponderado</span><span class="p">,</span> <span class="s2">"ponderado"</span><span class="p">)</span>
+    <span class="n">nomes</span><span class="p">,</span> <span class="n">dist</span> <span class="o">=</span> <span class="n">_validar_matriz</span><span class="p">(</span><span class="n">matriz</span><span class="p">)</span>
+    <span class="n">ativos</span><span class="p">,</span> <span class="n">arvores</span><span class="p">,</span> <span class="n">indexada</span> <span class="o">=</span> <span class="n">_estado_inicial</span><span class="p">(</span><span class="n">nomes</span><span class="p">,</span> <span class="n">dist</span><span class="p">)</span>
+    <span class="k">while</span> <span class="nb">len</span><span class="p">(</span><span class="n">ativos</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="n">i</span><span class="p">,</span> <span class="n">j</span> <span class="o">=</span> <span class="n">_par_mais_proximo</span><span class="p">(</span><span class="n">ativos</span><span class="p">,</span> <span class="n">indexada</span><span class="p">)</span>
+        <span class="n">_fundir</span><span class="p">(</span><span class="n">ativos</span><span class="p">,</span> <span class="n">arvores</span><span class="p">,</span> <span class="n">indexada</span><span class="p">,</span> <span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="n">ponderado</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">arvores</span><span class="p">[</span><span class="n">ativos</span><span class="p">[</span><span class="mi">0</span><span class="p">]]</span></div>
+
+
+
+<div class="viewcode-block" id="arvore_de_sequencias">
+<a class="viewcode-back" href="../../api.html#bioinf.filogenia.arvore_de_sequencias">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">arvore_de_sequencias</span><span class="p">(</span>
+    <span class="n">seqs</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">],</span>
+    <span class="n">distancia</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">],</span> <span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="n">distancia_edicao</span><span class="p">,</span>
+    <span class="n">ponderado</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Arvore</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Constrói a árvore UPGMA diretamente a partir das sequências.</span>
+
+<span class="sd">    Equivale a ``upgma(matriz_distancias(seqs, distancia), ponderado)``.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seqs (Mapping[str, str]): Sequências indexadas pelo nome.</span>
+<span class="sd">        distancia (Callable): Função de distância entre duas sequências.</span>
+<span class="sd">            Default: :func:`distancia_edicao`.</span>
+<span class="sd">        ponderado (bool): ``True`` para UPGMA, ``False`` para WPGMA (ver</span>
+<span class="sd">            :func:`upgma`). Default: ``True``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Arvore: Raiz da árvore.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Ver :func:`matriz_distancias` e :func:`upgma`.</span>
+<span class="sd">        ValueError: Ver :func:`matriz_distancias` e :func:`upgma`.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; arvore_de_sequencias({"a": "AAAA", "b": "AAAT", "c": "TTTT"})</span>
+<span class="sd">        Arvore('(c:1.75,(a:0.5,b:0.5):1.25);')</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">upgma</span><span class="p">(</span><span class="n">matriz_distancias</span><span class="p">(</span><span class="n">seqs</span><span class="p">,</span> <span class="n">distancia</span><span class="p">),</span> <span class="n">ponderado</span><span class="p">)</span></div>
+
+</pre></div>
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+<h1 class="logo"><a href="../../index.html">bioinf</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="../../search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Ir" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Navegação</h3>
+<p class="caption" role="heading"><span class="caption-text">Conteúdo</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../instalacao.html">Instalação</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../tutorial.html">Tutorial</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../api.html">Referência da API</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="../../index.html">Documentation overview</a><ul>
+  <li><a href="../index.html">Código do módulo</a><ul>
+  </ul></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2026, Grupo 15 - AASB 2026/2027.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+    </div>
+
+    
+
+    
+  </body>
+</html>

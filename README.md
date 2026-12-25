@@ -1,111 +1,123 @@
-# Portefólio de Algoritmos em Bioinformática
+# bioinf: portefólio de algoritmos de bioinformática
 
-Biblioteca Python desenvolvida no âmbito da unidade curricular de **Algoritmos para Análise de Sequências Biológicas (AASB)** (EEUM, 2026/2027).
+Biblioteca Python desenvolvida no âmbito da UC **Algoritmos para Análise de
+Sequências Biológicas (AASB 2026/2027)**, Mestrado em Bioinformática.
 
-Atualmente inclui os módulos validados para manipulação de sequências biológicas e procura de motifs, padrões e perfis.
+## Conteúdo
 
-## Estrutura do Projeto
-
-```text
-bioinf_portfolio/
-├── bioinf/
-│   ├── __init__.py
-│   ├── Sequences.py        # Hierarquia de classes para DNA, RNA e proteínas
-│   └── Motifs.py           # Padrões IUB, PROSITE, enzimas de restrição, PWM e PSSM
-├── tests/
-│   ├── test_Sequences.py
-│   └── test_Motifs.py
-├── docs/
-│   ├── source/             # Ficheiros fonte do Sphinx (conf.py e .rst)
-│   ├── _build/html/        # Documentação HTML gerada pelo Sphinx
-│   └── htmlcov/            # Relatório HTML de cobertura (coverage.py)
-├── radon_cc.json           # Relatório Radon de complexidade ciclomática
-├── radon_mi.json           # Relatório Radon de manutenibilidade
-├── requirements.txt
-├── .gitignore
-└── README.md
-```
-
-## Módulos Implementados
-
-* **`bioinf.Sequences`:** hierarquia orientada a objetos composta por `BioSequence`, `NucleotideSequence`, `DNA_SEQ`, `RNA_SEQ` e `PROTEIN_SEQ` (validação de alfabeto, contagem de monómeros, procura de motifs, complemento/reverso complementar, conteúdo GC, transcrição, tradução e identificação de proteínas nas 6 grelhas de leitura).
-* **`bioinf.Motifs`:** tradução de códigos de ambiguidade IUB e padrões PROSITE para expressões regulares, identificação de sítios de restrição e fragmentação de DNA (`iub_para_regex`, `procurar_padrao`, `prosite_para_regex`, `procurar_prosite`, `enzima_para_regex`, `posicoes_corte`, `fragmentar_dna`), e classes probabilísticas/de pontuação `PWM` e `PSSM`.
-
-*(Adicionar aqui os módulos de alinhamento e filogenia quando forem integrados.)*
+| Módulo | Funcionalidades |
+|---|---|
+| `bioinf/sequencias.py` | validação (DNA/RNA/proteína), complemento e reverso, transcrição, tradução, proteínas nas 6 grelhas |
+| `bioinf/matrizes.py` | matrizes de substituição (BLOSUM62, PAM250 e uma matriz de DNA), carregamento de outras matrizes |
+| `bioinf/alinhamento.py` | matriz de pontos (janela + rigor), Needleman-Wunsch, Smith-Waterman, alinhamento múltiplo progressivo, consenso |
+| `bioinf/motifs.py` | padrões IUPAC, PROSITE → regex, enzimas de restrição (regex, cortes, fragmentação), PWM e PSSM (classes e funções `pwm`, `prob_seq`, `seq_mais_provavel`) |
+| `bioinf/filogenia.py` | distância de edição e de alinhamento, matriz de distâncias, árvore binária (altura, folhas, Newick, caminho/distância), UPGMA e WPGMA |
 
 ## Instalação
 
+Requer Python 3.8 ou superior. A biblioteca só usa a biblioteca padrão; as
+dependências de desenvolvimento estão em `requirements.txt`.
+
 ```bash
-python -m pip install -r requirements.txt
+python3 -m venv .venv && source .venv/bin/activate   # opcional
+pip install -r requirements.txt
 ```
 
-## Exemplos Rápidos
+O pacote não é instalado no ambiente Python: `import bioinf` só funciona a
+partir da pasta `bioinf_portfolio/`.
+
+## Utilização
 
 ```python
-from bioinf.Sequences import DNA_SEQ
-from bioinf.Motifs import procurar_padrao, fragmentar_dna, PWM, PSSM
+from bioinf.matrizes import blosum62, pam250
+from bioinf.alinhamento import alinhamento_global
+from bioinf.motifs import PROSITE2re, procurar_regex, pwm, seq_mais_provavel
 
-# Sequências biológicas
-dna = DNA_SEQ("ATGGCCATTTAA")
-print(dna.reverse_complement())  # TTAAATGGCCAT
-print(dna.gc_content())          # 33.33
-rna = dna.transcribe()           # RNA_SEQ('AUGGCCAUUUAA')
-print(rna.translate())           # PROTEIN_SEQ('MAI*')
-
-# Motifs, restrição e perfis
-print(procurar_padrao("AATTTAGTTGAC", "WTT"))      # [(1, 'ATT'), (2, 'TTT')]
-print(fragmentar_dna("TAAGACTGAAT", "G^AMTV"))     # ['TAAG', 'ACTGAAT']
-
-pwm = PWM(["ATTG", "ATCG", "ATTC", "ACTC"], pseudocount=0.5)
-print(round(pwm.prob_seq("ATTG"), 4))              # 0.1063
-
-pssm = PSSM(["AA", "AA", "AA", "CT"], pseudocount=1)
-print(pssm.seq_mais_provavel("GTAA"))              # ['AA']
+alinhamento_global("HEAG", "HAG", blosum62)        # ('HEAG', 'H-AG', 10)
+alinhamento_global("HEAG", "HAG", pam250)          # ('HEAG', 'H-AG', 5)
+procurar_regex("MKNASTAAC", PROSITE2re("N-{P}-[ST]-{P}."))  # [(2, 'NAST')]
+P = pwm(["ATTG", "ATCG", "ATTC", "ACTC"], pseudocount=0.5)
+seq_mais_provavel("ACCGTGA", pwm=P)                # ['ACCG']
 ```
 
-## Testes e Cobertura
-
-Executar os testes unitários (`pytest`) e gerar o relatório de cobertura em `docs/htmlcov`:
+Um exemplo completo está em `exemplos/demo.py`:
 
 ```bash
-python -m pytest --cov=bioinf --cov-context=test --cov-report=term-missing
-python -m coverage html --show-contexts -d docs/htmlcov
+python exemplos/demo.py
 ```
 
-## Análise de Qualidade (Radon)
+## Como testar
 
 ```bash
-radon cc bioinf/Sequences.py bioinf/Motifs.py -a -s
-radon mi bioinf/Sequences.py bioinf/Motifs.py -s
+python -m pytest --cov=bioinf --cov-report=term-missing   # testes, doctests e cobertura
+python -m unittest discover                               # alternativa sem pytest
 ```
 
-Exportar relatórios JSON:
+## Qualidade do código (Radon)
 
 ```bash
-radon cc bioinf/Sequences.py bioinf/Motifs.py -j -O radon_cc.json
-radon mi bioinf/Sequences.py bioinf/Motifs.py -j -O radon_mi.json
+radon cc bioinf -a -s      # complexidade ciclomática
+radon mi bioinf -s         # índice de manutenibilidade
+radon cc bioinf -a -s -j > relatorios/radon_cc.json
+radon mi bioinf -s -j > relatorios/radon_mi.json
 ```
 
-## Documentação (Sphinx)
+Os relatórios gerados na entrega estão na pasta `relatorios/`.
 
-Gerar o site HTML a partir da raiz do projeto:
+## Como gerar a documentação (Sphinx)
 
 ```bash
-python -m sphinx -b html docs/source docs/_build/html
+cd docs
+make html        # HTML em docs/_build/html/index.html
+make doctest     # executa os exemplos do tutorial
 ```
 
-Depois abre `docs/_build/html/index.html` no browser (no Windows PowerShell: `start docs\_build\html\index.html`).
+Sem `make` (por exemplo em Windows), a partir de `bioinf_portfolio/`:
 
-## Métricas Atuais
+```bash
+python -m sphinx -b html docs docs/_build/html
+```
 
-| Verificação | Resultado |
-| :--- | :--- |
-| `pytest --cov` | 254 testes aprovados · 100% cobertura (201 instruções: `Sequences.py` 96, `Motifs.py` 105) |
-| `doctest` | 39/39 aprovados (`Sequences.py`: 20/20, `Motifs.py`: 19/19) |
-| `radon cc` | Média global **A (3.075)** em 40 blocos (nenhum abaixo de **B**) |
-| `radon mi` | `Sequences.py`: **A (48.70)** · `Motifs.py`: **A (50.61)** |
+## Convenções e decisões assumidas
 
-## Autoria
-
-* **Diogo** — `bioinf/Sequences.py` e `bioinf/Motifs.py`
-* *(Adicionar restantes elementos do grupo e módulos respetivos na versão final.)*
+* Sequências e padrões aceitam maiúsculas e minúsculas; os resultados são
+  devolvidos em maiúsculas. Erros de tipo levantam `TypeError` e valores
+  inválidos levantam `ValueError`.
+* **Gap:** parâmetro linear finito e não positivo (`gap=-8` por omissão); não faz parte
+  da matriz de substituição, que nunca contém o símbolo `-`.
+* **Desempates** (iguais aos das aulas): diagonal, depois gap em `seq2`, depois
+  gap em `seq1`. No Smith-Waterman, usa-se a última célula de pontuação máxima.
+* **Alinhamento múltiplo:** heurística progressiva (pressupostos assumidos,
+  pois o enunciado só indica «consenso + alinhamento»): as sequências entram
+  pela ordem recebida (a ordem pode alterar o resultado); cada uma é alinhada
+  por Needleman-Wunsch com o consenso atual, que ignora gaps e desempata por
+  ordem alfabética; os gaps novos propagam-se às linhas já alinhadas. Com duas
+  sequências coincide com o alinhamento global.
+* **Matrizes:** vêm incluídas a BLOSUM62 e a PAM250 (valores do NCBI, 20
+  aminoácidos mais B, Z e X, sem gap nem `*`; também como `blosum62` e
+  `pam250`, ou com `carregar_pam250()`) e uma matriz de DNA; outras carregam-se
+  com `matrizes.carregar_matriz`. A figura da BLOSUM62 dos slides difere do
+  NCBI em algumas entradas (por exemplo T-T = 5), pelo que o exemplo de 29
+  pontos do slide 17 dá 25 com a BLOSUM62 do NCBI.
+* **UPGMA e WPGMA:** por omissão (`ponderado=True`) a distância ao novo
+  cluster é ponderada pelo número de folhas
+  (`(|A|·d(A,K)+|B|·d(B,K))/(|A|+|B|)`), o UPGMA propriamente dito. Com
+  `ponderado=False` usa-se a média simples (WPGMA) do slide 22. No exemplo
+  das aulas (`s1` a `s5`) a última fusão dá 6.5 (altura da raiz 3.25) no
+  UPGMA e 6.125 (altura 3.0625) no WPGMA; a topologia é a mesma. Alturas =
+  metade da distância de fusão; desempate: primeiros clusters da lista; o
+  filho da esquerda é o primeiro.
+* **Expressões regulares:** `procurar_regex` converte a sequência para
+  maiúsculas mas usa a expressão regular tal como foi escrita (por isso
+  `\d`, `\b` e `(?i)` funcionam); escreva-a em maiúsculas ou use `(?i)`.
+* **PWM:** além das classes `PWM` e `PSSM`, as funções `pwm`, `prob_seq` e
+  `seq_mais_provavel` seguem a assinatura das aulas (`prob_seq(seq, pwm=P)`).
+  As probabilidades são exatas: o slide 11 usa valores arredondados a 2 casas
+  (0.105966 para `ATTG`), que aqui dão 0.106337.
+* **Posições** são índices a partir de 0 e as ocorrências de padrões podem
+  sobrepor-se. O codão de paragem é representado por `_`.
+* **Enzimas de restrição:** só cortes dentro do sítio, na cadeia de cima; cortes
+  nas extremidades da sequência não geram fragmentos.
+* **PSSM:** fundo uniforme (`1 / len(alfabeto)`), herda a pseudocontagem e o
+  alfabeto do PWM de origem; exige pseudocontagem positiva. Empates entre
+  subsequências comparam-se com `math.isclose`.
