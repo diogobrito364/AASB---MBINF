@@ -21,8 +21,12 @@ htmlcov/
 docs/htmlcov/
 relatorio_testes.html
 
-# Documentação gerada pelo Sphinx
-docs/_build/
+# Intermédios do Sphinx (o HTML em docs/_build/html é versionado)
+docs/_build/doctrees/
+docs/_build/html/.doctrees/
+
+# Pacotes de entrega
+*.zip
 
 # Logs e ficheiros temporários
 *.log

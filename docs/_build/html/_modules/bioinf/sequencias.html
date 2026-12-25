@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+
+<html lang="pt-PT" data-content_root="../../">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>bioinf.sequencias &#8212; Documentação bioinf 0.5.0</title>
+    <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=5ecbeea2" />
+    <link rel="stylesheet" type="text/css" href="../../_static/basic.css?v=b08954a9" />
+    <link rel="stylesheet" type="text/css" href="../../_static/alabaster.css?v=27fed22d" />
+    <script src="../../_static/documentation_options.js?v=a27c2831"></script>
+    <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../_static/translations.js?v=72787d97"></script>
+    <link rel="index" title="Índice" href="../../genindex.html" />
+    <link rel="search" title="Pesquisar" href="../../search.html" />
+   
+  <link rel="stylesheet" href="../../_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <h1>Código fonte de bioinf.sequencias</h1><div class="highlight"><pre>
+<span></span><span class="sd">"""Manipulação e análise elementar de sequências biológicas.</span>
+
+<span class="sd">Este módulo reúne as operações básicas sobre sequências de DNA, RNA e</span>
+<span class="sd">proteínas: limpeza, validação, composição, complemento, transcrição,</span>
+<span class="sd">tradução e procura de proteínas nas seis grelhas de leitura.</span>
+
+<span class="sd">Convenções (válidas para todo o módulo):</span>
+
+<span class="sd">* Maiúsculas e minúsculas são aceites; os resultados são sempre devolvidos</span>
+<span class="sd">  em **maiúsculas**.</span>
+<span class="sd">* Argumentos que não são ``str`` levantam :class:`TypeError`.</span>
+<span class="sd">* Símbolos fora do alfabeto esperado levantam :class:`ValueError`, exceto nas</span>
+<span class="sd">  funções ``validar_*``, que devolvem ``bool``.</span>
+<span class="sd">* A sequência vazia é válida (verdade vácua) e é aceite por todas as funções.</span>
+<span class="sd">* O codão de paragem é representado por :data:`CODAO_STOP` (``"_"``), tal como</span>
+<span class="sd">  no ``prots.py`` e nas expressões regulares usadas nas aulas.</span>
+<span class="sd">"""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">random</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">collections</span><span class="w"> </span><span class="kn">import</span> <span class="n">Counter</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Dict</span><span class="p">,</span> <span class="n">FrozenSet</span><span class="p">,</span> <span class="n">List</span><span class="p">,</span> <span class="n">Optional</span>
+
+<span class="c1">#: Nucleótidos de DNA.</span>
+<span class="n">ALFABETO_DNA</span><span class="p">:</span> <span class="n">FrozenSet</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">(</span><span class="s2">"ACGT"</span><span class="p">)</span>
+<span class="c1">#: Nucleótidos de RNA.</span>
+<span class="n">ALFABETO_RNA</span><span class="p">:</span> <span class="n">FrozenSet</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">(</span><span class="s2">"ACGU"</span><span class="p">)</span>
+<span class="c1">#: Os 20 aminoácidos canónicos.</span>
+<span class="n">ALFABETO_PROTEINA</span><span class="p">:</span> <span class="n">FrozenSet</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">(</span><span class="s2">"ACDEFGHIKLMNPQRSTVWY"</span><span class="p">)</span>
+<span class="n">AMBIGUOS_PROTEINA</span><span class="p">:</span> <span class="n">FrozenSet</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">(</span><span class="s2">"BXZ"</span><span class="p">)</span>
+
+<span class="n">CODAO_STOP</span> <span class="o">=</span> <span class="s2">"_"</span>
+
+<span class="c1"># Tabela genética padrão (NCBI, tabela 1), na ordem T, C, A, G em cada posição.</span>
+<span class="n">_AMINOACIDOS</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="s2">"FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG"</span>
+<span class="p">)</span>
+<span class="n">_TAB_COMPLEMENTO</span> <span class="o">=</span> <span class="nb">str</span><span class="o">.</span><span class="n">maketrans</span><span class="p">(</span><span class="s2">"ACGT"</span><span class="p">,</span> <span class="s2">"TGCA"</span><span class="p">)</span>
+<span class="n">_RE_PROTEINA</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span>
+    <span class="sa">f</span><span class="s2">"M[^</span><span class="si">{</span><span class="n">re</span><span class="o">.</span><span class="n">escape</span><span class="p">(</span><span class="n">CODAO_STOP</span><span class="p">)</span><span class="si">}</span><span class="s2">]*(?=</span><span class="si">{</span><span class="n">re</span><span class="o">.</span><span class="n">escape</span><span class="p">(</span><span class="n">CODAO_STOP</span><span class="p">)</span><span class="si">}</span><span class="s2">)"</span>
+<span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_construir_codigo_genetico</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Constrói o dicionário codão -&gt; aminoácido (stop = ``CODAO_STOP``)."""</span>
+    <span class="n">bases</span> <span class="o">=</span> <span class="s2">"TCAG"</span>
+    <span class="n">codoes</span> <span class="o">=</span> <span class="p">(</span><span class="n">a</span> <span class="o">+</span> <span class="n">b</span> <span class="o">+</span> <span class="n">c</span> <span class="k">for</span> <span class="n">a</span> <span class="ow">in</span> <span class="n">bases</span> <span class="k">for</span> <span class="n">b</span> <span class="ow">in</span> <span class="n">bases</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">bases</span><span class="p">)</span>
+    <span class="k">return</span> <span class="nb">dict</span><span class="p">(</span><span class="nb">zip</span><span class="p">(</span><span class="n">codoes</span><span class="p">,</span> <span class="n">_AMINOACIDOS</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"*"</span><span class="p">,</span> <span class="n">CODAO_STOP</span><span class="p">)))</span>
+
+
+<span class="c1">#: Código genético padrão: codão -&gt; aminoácido (stop = ``CODAO_STOP``).</span>
+<span class="n">CODIGO_GENETICO</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="n">_construir_codigo_genetico</span><span class="p">()</span>
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Auxiliares privados</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_como_texto</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Verifica que ``seq`` é uma ``str`` e devolve-a em maiúsculas."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">seq</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"A sequência deve ser uma string, não </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">seq</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">."</span>
+        <span class="p">)</span>
+    <span class="k">return</span> <span class="n">seq</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_exigir_alfabeto</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">alfabeto</span><span class="p">:</span> <span class="n">FrozenSet</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span> <span class="n">tipo</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Devolve ``seq`` em maiúsculas, ou levanta ``ValueError`` se inválida."""</span>
+    <span class="n">texto</span> <span class="o">=</span> <span class="n">_como_texto</span><span class="p">(</span><span class="n">seq</span><span class="p">)</span>
+    <span class="n">invalidos</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="nb">set</span><span class="p">(</span><span class="n">texto</span><span class="p">)</span> <span class="o">-</span> <span class="n">alfabeto</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">invalidos</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"Símbolos inválidos para </span><span class="si">{</span><span class="n">tipo</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="s1">', '</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">invalidos</span><span class="p">)</span><span class="si">}</span><span class="s2">."</span>
+        <span class="p">)</span>
+    <span class="k">return</span> <span class="n">texto</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_exigir_nucleico</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Aceita DNA ou RNA (sem misturar T e U); devolve maiúsculas."""</span>
+    <span class="n">texto</span> <span class="o">=</span> <span class="n">_como_texto</span><span class="p">(</span><span class="n">seq</span><span class="p">)</span>
+    <span class="n">simbolos</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="n">texto</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">simbolos</span> <span class="o">&lt;=</span> <span class="n">ALFABETO_DNA</span> <span class="ow">or</span> <span class="n">simbolos</span> <span class="o">&lt;=</span> <span class="n">ALFABETO_RNA</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">texto</span>
+    <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"A sequência não é DNA nem RNA válidos."</span><span class="p">)</span>
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Limpeza e validação</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<div class="viewcode-block" id="limpar_sequencia">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.limpar_sequencia">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">limpar_sequencia</span><span class="p">(</span><span class="n">texto</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Remove espaços, mudanças de linha e dígitos e converte para maiúsculas.</span>
+
+<span class="sd">    Útil para sequências copiadas de bases de dados (blocos de 10 letras,</span>
+<span class="sd">    numeração à esquerda, etc.).</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        texto (str): Texto bruto com a sequência.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        str: Sequência sem separadores, em maiúsculas.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``texto`` não for uma string.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; limpar_sequencia("1 atagcagg\\n11 aactacaa")</span>
+<span class="sd">        'ATAGCAGGAACTACAA'</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">re</span><span class="o">.</span><span class="n">sub</span><span class="p">(</span><span class="sa">r</span><span class="s2">"[\s\d]+"</span><span class="p">,</span> <span class="s2">""</span><span class="p">,</span> <span class="n">_como_texto</span><span class="p">(</span><span class="n">texto</span><span class="p">))</span></div>
+
+
+
+<div class="viewcode-block" id="validar_dna">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.validar_dna">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">validar_dna</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Indica se a sequência contém apenas nucleótidos de DNA (A, C, G, T).</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq (str): Sequência a validar (maiúsculas ou minúsculas).</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        bool: ``True`` se válida (a sequência vazia é válida).</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seq`` não for uma string.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; validar_dna("aTGC")</span>
+<span class="sd">        True</span>
+<span class="sd">        &gt;&gt;&gt; validar_dna("ATGU")</span>
+<span class="sd">        False</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="nb">set</span><span class="p">(</span><span class="n">_como_texto</span><span class="p">(</span><span class="n">seq</span><span class="p">))</span> <span class="o">&lt;=</span> <span class="n">ALFABETO_DNA</span></div>
+
+
+
+<div class="viewcode-block" id="validar_rna">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.validar_rna">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">validar_rna</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Indica se a sequência contém apenas nucleótidos de RNA (A, C, G, U).</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq (str): Sequência a validar (maiúsculas ou minúsculas).</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        bool: ``True`` se válida (a sequência vazia é válida).</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seq`` não for uma string.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; validar_rna("ACGU")</span>
+<span class="sd">        True</span>
+<span class="sd">        &gt;&gt;&gt; validar_rna("ACGT")</span>
+<span class="sd">        False</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="nb">set</span><span class="p">(</span><span class="n">_como_texto</span><span class="p">(</span><span class="n">seq</span><span class="p">))</span> <span class="o">&lt;=</span> <span class="n">ALFABETO_RNA</span></div>
+
+
+
+<div class="viewcode-block" id="validar_proteina">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.validar_proteina">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">validar_proteina</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">permitir_ambiguos</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Indica se a sequência usa apenas os 20 aminoácidos canónicos.</span>
+
+<span class="sd">    Nota: sequências como ``"ACG"`` são simultaneamente válidas como DNA,</span>
+<span class="sd">    RNA e proteína; o tipo não pode ser inferido só pelo alfabeto.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq (str): Sequência a validar (maiúsculas ou minúsculas).</span>
+<span class="sd">        permitir_ambiguos (bool): Se ``True``, aceita também B, Z e X.</span>
+<span class="sd">            Default: ``False``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        bool: ``True`` se válida (a sequência vazia é válida).</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seq`` não for uma string.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; validar_proteina("MKV")</span>
+<span class="sd">        True</span>
+<span class="sd">        &gt;&gt;&gt; validar_proteina("MKB"), validar_proteina("MKB", True)</span>
+<span class="sd">        (False, True)</span>
+<span class="sd">    """</span>
+    <span class="n">alfabeto</span> <span class="o">=</span> <span class="n">ALFABETO_PROTEINA</span>
+    <span class="k">if</span> <span class="n">permitir_ambiguos</span><span class="p">:</span>
+        <span class="n">alfabeto</span> <span class="o">=</span> <span class="n">alfabeto</span> <span class="o">|</span> <span class="n">AMBIGUOS_PROTEINA</span>
+    <span class="k">return</span> <span class="nb">set</span><span class="p">(</span><span class="n">_como_texto</span><span class="p">(</span><span class="n">seq</span><span class="p">))</span> <span class="o">&lt;=</span> <span class="n">alfabeto</span></div>
+
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Composição</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<div class="viewcode-block" id="contar_nucleotidos">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.contar_nucleotidos">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">contar_nucleotidos</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Conta cada nucleótido de uma sequência de DNA.</span>
+
+<span class="sd">    Devolve sempre as quatro chaves, mesmo quando a contagem é zero.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq (str): Sequência de DNA.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Dict[str, int]: Contagens para ``A``, ``C``, ``G`` e ``T``.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seq`` não for uma string.</span>
+<span class="sd">        ValueError: Se ``seq`` contiver símbolos que não sejam A, C, G, T.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; contar_nucleotidos("AATTCC")</span>
+<span class="sd">        {'A': 2, 'C': 2, 'G': 0, 'T': 2}</span>
+<span class="sd">    """</span>
+    <span class="n">contagem</span> <span class="o">=</span> <span class="n">Counter</span><span class="p">(</span><span class="n">_exigir_alfabeto</span><span class="p">(</span><span class="n">seq</span><span class="p">,</span> <span class="n">ALFABETO_DNA</span><span class="p">,</span> <span class="s2">"DNA"</span><span class="p">))</span>
+    <span class="k">return</span> <span class="p">{</span><span class="n">base</span><span class="p">:</span> <span class="n">contagem</span><span class="p">[</span><span class="n">base</span><span class="p">]</span> <span class="k">for</span> <span class="n">base</span> <span class="ow">in</span> <span class="s2">"ACGT"</span><span class="p">}</span></div>
+
+
+
+<div class="viewcode-block" id="percentagem_gc">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.percentagem_gc">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">percentagem_gc</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Calcula a percentagem de G e C numa sequência de DNA ou RNA.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq (str): Sequência de DNA ou RNA.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        float: Valor entre 0 e 100. Devolve ``0.0`` para a sequência vazia.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seq`` não for uma string.</span>
+<span class="sd">        ValueError: Se ``seq`` não for DNA nem RNA válidos.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; percentagem_gc("ATGC")</span>
+<span class="sd">        50.0</span>
+<span class="sd">        &gt;&gt;&gt; percentagem_gc("")</span>
+<span class="sd">        0.0</span>
+<span class="sd">    """</span>
+    <span class="n">texto</span> <span class="o">=</span> <span class="n">_exigir_nucleico</span><span class="p">(</span><span class="n">seq</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">texto</span><span class="p">:</span>
+        <span class="k">return</span> <span class="mf">0.0</span>
+    <span class="k">return</span> <span class="mf">100.0</span> <span class="o">*</span> <span class="p">(</span><span class="n">texto</span><span class="o">.</span><span class="n">count</span><span class="p">(</span><span class="s2">"G"</span><span class="p">)</span> <span class="o">+</span> <span class="n">texto</span><span class="o">.</span><span class="n">count</span><span class="p">(</span><span class="s2">"C"</span><span class="p">))</span> <span class="o">/</span> <span class="nb">len</span><span class="p">(</span><span class="n">texto</span><span class="p">)</span></div>
+
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Complemento e reverso</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<div class="viewcode-block" id="complemento">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.complemento">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">complemento</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Devolve o complemento de uma sequência de DNA (A&lt;-&gt;T, C&lt;-&gt;G).</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq (str): Sequência de DNA.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        str: Sequência complementar, na mesma ordem de leitura.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seq`` não for uma string.</span>
+<span class="sd">        ValueError: Se ``seq`` contiver símbolos que não sejam A, C, G, T.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; complemento("ATGC")</span>
+<span class="sd">        'TACG'</span>
+<span class="sd">    """</span>
+    <span class="n">texto</span> <span class="o">=</span> <span class="n">_exigir_alfabeto</span><span class="p">(</span><span class="n">seq</span><span class="p">,</span> <span class="n">ALFABETO_DNA</span><span class="p">,</span> <span class="s2">"DNA"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">texto</span><span class="o">.</span><span class="n">translate</span><span class="p">(</span><span class="n">_TAB_COMPLEMENTO</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="reverso">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.reverso">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">reverso</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Inverte a ordem de uma sequência (qualquer tipo), em maiúsculas.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq (str): Sequência de DNA, RNA ou proteína.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        str: Sequência lida do fim para o início.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seq`` não for uma string.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; reverso("atgc")</span>
+<span class="sd">        'CGTA'</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">_como_texto</span><span class="p">(</span><span class="n">seq</span><span class="p">)[::</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span></div>
+
+
+
+<div class="viewcode-block" id="complemento_reverso">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.complemento_reverso">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">complemento_reverso</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Devolve o complemento reverso (cadeia oposta, lida de 5' para 3').</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq (str): Sequência de DNA.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        str: Complemento reverso.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seq`` não for uma string.</span>
+<span class="sd">        ValueError: Se ``seq`` contiver símbolos que não sejam A, C, G, T.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; complemento_reverso("ACGGT")</span>
+<span class="sd">        'ACCGT'</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">complemento</span><span class="p">(</span><span class="n">seq</span><span class="p">)[::</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span></div>
+
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Transcrição</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<div class="viewcode-block" id="transcrever">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.transcrever">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">transcrever</span><span class="p">(</span><span class="n">dna</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Transcreve a cadeia codificante de DNA para RNA (T -&gt; U).</span>
+
+<span class="sd">    Assume que ``dna`` é a cadeia codificante (igual ao mRNA), como na</span>
+<span class="sd">    ficha das aulas. Para partir da cadeia molde, usar</span>
+<span class="sd">    :func:`transcrever_de_molde`.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        dna (str): Cadeia codificante de DNA.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        str: Sequência de RNA.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``dna`` não for uma string.</span>
+<span class="sd">        ValueError: Se ``dna`` contiver símbolos que não sejam A, C, G, T.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; transcrever("aaTTaGt")</span>
+<span class="sd">        'AAUUAGU'</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">_exigir_alfabeto</span><span class="p">(</span><span class="n">dna</span><span class="p">,</span> <span class="n">ALFABETO_DNA</span><span class="p">,</span> <span class="s2">"DNA"</span><span class="p">)</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"T"</span><span class="p">,</span> <span class="s2">"U"</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="transcrever_de_molde">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.transcrever_de_molde">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">transcrever_de_molde</span><span class="p">(</span><span class="n">molde</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Transcreve a partir da cadeia molde (3'-&gt;5' lida de 5' para 3').</span>
+
+<span class="sd">    O RNA produzido é o complemento reverso do molde, com U no lugar de T.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        molde (str): Cadeia molde de DNA.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        str: Sequência de RNA.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``molde`` não for uma string.</span>
+<span class="sd">        ValueError: Se ``molde`` contiver símbolos que não sejam A, C, G, T.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; transcrever_de_molde("TCAT")</span>
+<span class="sd">        'AUGA'</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">complemento_reverso</span><span class="p">(</span><span class="n">molde</span><span class="p">)</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"T"</span><span class="p">,</span> <span class="s2">"U"</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="retrotranscrever">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.retrotranscrever">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">retrotranscrever</span><span class="p">(</span><span class="n">rna</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Converte RNA em DNA (U -&gt; T).</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        rna (str): Sequência de RNA.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        str: Sequência de DNA.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``rna`` não for uma string.</span>
+<span class="sd">        ValueError: Se ``rna`` contiver símbolos que não sejam A, C, G, U.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; retrotranscrever("AUGC")</span>
+<span class="sd">        'ATGC'</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">_exigir_alfabeto</span><span class="p">(</span><span class="n">rna</span><span class="p">,</span> <span class="n">ALFABETO_RNA</span><span class="p">,</span> <span class="s2">"RNA"</span><span class="p">)</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"U"</span><span class="p">,</span> <span class="s2">"T"</span><span class="p">)</span></div>
+
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Tradução e proteínas</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<div class="viewcode-block" id="dividir_codoes">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.dividir_codoes">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">dividir_codoes</span><span class="p">(</span><span class="n">dna</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">fase</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">0</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Divide o DNA em codões consecutivos a partir de uma fase de leitura.</span>
+
+<span class="sd">    Um fragmento final com menos de três bases é ignorado.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        dna (str): Sequência de DNA.</span>
+<span class="sd">        fase (int): Deslocamento inicial (0, 1 ou 2). Default: 0.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        List[str]: Lista de codões (cada um com 3 bases).</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``dna`` não for uma string.</span>
+<span class="sd">        ValueError: Se ``dna`` for inválido ou ``fase`` não estiver em 0-2.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; dividir_codoes("ATGGCCA")</span>
+<span class="sd">        ['ATG', 'GCC']</span>
+<span class="sd">        &gt;&gt;&gt; dividir_codoes("ATGGCCA", fase=1)</span>
+<span class="sd">        ['TGG', 'CCA']</span>
+<span class="sd">    """</span>
+    <span class="n">texto</span> <span class="o">=</span> <span class="n">_exigir_alfabeto</span><span class="p">(</span><span class="n">dna</span><span class="p">,</span> <span class="n">ALFABETO_DNA</span><span class="p">,</span> <span class="s2">"DNA"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">fase</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"A fase deve ser 0, 1 ou 2, recebido </span><span class="si">{</span><span class="n">fase</span><span class="si">!r}</span><span class="s2">."</span><span class="p">)</span>
+    <span class="n">texto</span> <span class="o">=</span> <span class="n">texto</span><span class="p">[</span><span class="n">fase</span><span class="p">:]</span>
+    <span class="k">return</span> <span class="p">[</span><span class="n">texto</span><span class="p">[</span><span class="n">i</span><span class="p">:</span><span class="n">i</span> <span class="o">+</span> <span class="mi">3</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">texto</span><span class="p">)</span> <span class="o">-</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">)]</span></div>
+
+
+
+<div class="viewcode-block" id="traduzir">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.traduzir">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">traduzir</span><span class="p">(</span><span class="n">dna</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">fase</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span> <span class="n">parar_no_stop</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Traduz DNA em aminoácidos com o código genético padrão.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        dna (str): Sequência de DNA (cadeia codificante).</span>
+<span class="sd">        fase (int): Grelha de leitura (0, 1 ou 2). Default: 0.</span>
+<span class="sd">        parar_no_stop (bool): Se ``True``, termina no primeiro codão de</span>
+<span class="sd">            paragem (que não é incluído). Default: ``False``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        str: Sequência de aminoácidos; os codões de paragem aparecem como</span>
+<span class="sd">        :data:`CODAO_STOP` quando ``parar_no_stop`` é ``False``.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``dna`` não for uma string.</span>
+<span class="sd">        ValueError: Se ``dna`` for inválido ou ``fase`` não estiver em 0-2.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; traduzir("ATGGCCTAA")</span>
+<span class="sd">        'MA_'</span>
+<span class="sd">        &gt;&gt;&gt; traduzir("ATGGCCTAAGGG", parar_no_stop=True)</span>
+<span class="sd">        'MA'</span>
+<span class="sd">    """</span>
+    <span class="n">aminoacidos</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="k">for</span> <span class="n">codao</span> <span class="ow">in</span> <span class="n">dividir_codoes</span><span class="p">(</span><span class="n">dna</span><span class="p">,</span> <span class="n">fase</span><span class="p">):</span>
+        <span class="n">aminoacido</span> <span class="o">=</span> <span class="n">CODIGO_GENETICO</span><span class="p">[</span><span class="n">codao</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">parar_no_stop</span> <span class="ow">and</span> <span class="n">aminoacido</span> <span class="o">==</span> <span class="n">CODAO_STOP</span><span class="p">:</span>
+            <span class="k">break</span>
+        <span class="n">aminoacidos</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">aminoacido</span><span class="p">)</span>
+    <span class="k">return</span> <span class="s2">""</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">aminoacidos</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="traduzir_seis_grelhas">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.traduzir_seis_grelhas">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">traduzir_seis_grelhas</span><span class="p">(</span><span class="n">dna</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Traduz as seis grelhas de leitura (3 diretas e 3 reversas).</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        dna (str): Sequência de DNA.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Dict[str, str]: Dicionário com chaves ``"+1"``, ``"+2"``, ``"+3"``,</span>
+<span class="sd">        ``"-1"``, ``"-2"`` e ``"-3"``.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``dna`` não for uma string.</span>
+<span class="sd">        ValueError: Se ``dna`` contiver símbolos que não sejam A, C, G, T.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; traduzir_seis_grelhas("ATGAAATAG")["+1"]</span>
+<span class="sd">        'MK_'</span>
+<span class="sd">    """</span>
+    <span class="n">direta</span> <span class="o">=</span> <span class="n">_exigir_alfabeto</span><span class="p">(</span><span class="n">dna</span><span class="p">,</span> <span class="n">ALFABETO_DNA</span><span class="p">,</span> <span class="s2">"DNA"</span><span class="p">)</span>
+    <span class="n">cadeias</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"+"</span><span class="p">:</span> <span class="n">direta</span><span class="p">,</span> <span class="s2">"-"</span><span class="p">:</span> <span class="n">complemento_reverso</span><span class="p">(</span><span class="n">direta</span><span class="p">)}</span>
+    <span class="k">return</span> <span class="p">{</span>
+        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">sinal</span><span class="si">}{</span><span class="n">fase</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="si">}</span><span class="s2">"</span><span class="p">:</span> <span class="n">traduzir</span><span class="p">(</span><span class="n">cadeia</span><span class="p">,</span> <span class="n">fase</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">sinal</span><span class="p">,</span> <span class="n">cadeia</span> <span class="ow">in</span> <span class="n">cadeias</span><span class="o">.</span><span class="n">items</span><span class="p">()</span>
+        <span class="k">for</span> <span class="n">fase</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
+    <span class="p">}</span></div>
+
+
+
+<div class="viewcode-block" id="encontrar_proteinas">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.encontrar_proteinas">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">encontrar_proteinas</span><span class="p">(</span><span class="n">dna</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">comprimento_minimo</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Encontra as proteínas (ORFs M...stop) nas seis grelhas de leitura.</span>
+
+<span class="sd">    Em cada grelha, uma proteína começa no primeiro ``M`` a seguir a uma</span>
+<span class="sd">    paragem (ou ao início) e termina no codão de paragem seguinte. ORFs sem</span>
+<span class="sd">    codão de paragem são descartadas. Resultados repetidos são eliminados.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        dna (str): Sequência de DNA.</span>
+<span class="sd">        comprimento_minimo (int): Tamanho mínimo da proteína em aminoácidos.</span>
+<span class="sd">            Default: 1.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        List[str]: Proteínas ordenadas por comprimento decrescente e, em</span>
+<span class="sd">        caso de empate, por ordem alfabética.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``dna`` não for uma string.</span>
+<span class="sd">        ValueError: Se ``dna`` for inválido ou ``comprimento_minimo &lt; 1``.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; encontrar_proteinas("ATGAAATAG")</span>
+<span class="sd">        ['MK']</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">comprimento_minimo</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"O comprimento mínimo deve ser pelo menos 1."</span><span class="p">)</span>
+    <span class="n">proteinas</span> <span class="o">=</span> <span class="nb">set</span><span class="p">()</span>
+    <span class="k">for</span> <span class="n">aminoacidos</span> <span class="ow">in</span> <span class="n">traduzir_seis_grelhas</span><span class="p">(</span><span class="n">dna</span><span class="p">)</span><span class="o">.</span><span class="n">values</span><span class="p">():</span>
+        <span class="n">proteinas</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">_RE_PROTEINA</span><span class="o">.</span><span class="n">findall</span><span class="p">(</span><span class="n">aminoacidos</span><span class="p">))</span>
+    <span class="n">selecionadas</span> <span class="o">=</span> <span class="p">[</span><span class="n">p</span> <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">proteinas</span> <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">p</span><span class="p">)</span> <span class="o">&gt;=</span> <span class="n">comprimento_minimo</span><span class="p">]</span>
+    <span class="k">return</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">selecionadas</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="k">lambda</span> <span class="n">p</span><span class="p">:</span> <span class="p">(</span><span class="o">-</span><span class="nb">len</span><span class="p">(</span><span class="n">p</span><span class="p">),</span> <span class="n">p</span><span class="p">))</span></div>
+
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Geração</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<div class="viewcode-block" id="sequencia_aleatoria">
+<a class="viewcode-back" href="../../api.html#bioinf.sequencias.sequencia_aleatoria">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">sequencia_aleatoria</span><span class="p">(</span>
+    <span class="n">tamanho</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+    <span class="n">alfabeto</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"ACGT"</span><span class="p">,</span>
+    <span class="n">semente</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Gera uma sequência aleatória.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        tamanho (int): Número de símbolos (&gt;= 0).</span>
+<span class="sd">        alfabeto (str): Símbolos possíveis. Default: ``"ACGT"``.</span>
+<span class="sd">        semente (Optional[int]): Semente para resultados reprodutíveis.</span>
+<span class="sd">            Default: ``None`` (sem semente).</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        str: Sequência com ``tamanho`` símbolos retirados de ``alfabeto``.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``tamanho`` não for um inteiro.</span>
+<span class="sd">        ValueError: Se ``tamanho`` for negativo ou ``alfabeto`` vazio.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; len(sequencia_aleatoria(12, semente=1))</span>
+<span class="sd">        12</span>
+<span class="sd">        &gt;&gt;&gt; a = sequencia_aleatoria(5, semente=7)</span>
+<span class="sd">        &gt;&gt;&gt; a == sequencia_aleatoria(5, semente=7)</span>
+<span class="sd">        True</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">tamanho</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">tamanho</span><span class="p">,</span> <span class="nb">int</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"O tamanho deve ser um inteiro."</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">tamanho</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"O tamanho não pode ser negativo."</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">alfabeto</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"O alfabeto não pode ser vazio."</span><span class="p">)</span>
+    <span class="k">return</span> <span class="s2">""</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">random</span><span class="o">.</span><span class="n">Random</span><span class="p">(</span><span class="n">semente</span><span class="p">)</span><span class="o">.</span><span class="n">choices</span><span class="p">(</span><span class="n">alfabeto</span><span class="p">,</span> <span class="n">k</span><span class="o">=</span><span class="n">tamanho</span><span class="p">))</span></div>
+
+</pre></div>
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+<h1 class="logo"><a href="../../index.html">bioinf</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="../../search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Ir" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Navegação</h3>
+<p class="caption" role="heading"><span class="caption-text">Conteúdo</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../instalacao.html">Instalação</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../tutorial.html">Tutorial</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../api.html">Referência da API</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="../../index.html">Documentation overview</a><ul>
+  <li><a href="../index.html">Código do módulo</a><ul>
+  </ul></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2026, Grupo 15 - AASB 2026/2027.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+    </div>
+
+    
+
+    
+  </body>
+</html>

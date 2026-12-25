@@ -1,0 +1,1008 @@
+<!DOCTYPE html>
+
+<html lang="pt-PT" data-content_root="../../">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>bioinf.motifs &#8212; Documentação bioinf 0.5.0</title>
+    <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=5ecbeea2" />
+    <link rel="stylesheet" type="text/css" href="../../_static/basic.css?v=b08954a9" />
+    <link rel="stylesheet" type="text/css" href="../../_static/alabaster.css?v=27fed22d" />
+    <script src="../../_static/documentation_options.js?v=a27c2831"></script>
+    <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../_static/translations.js?v=72787d97"></script>
+    <link rel="index" title="Índice" href="../../genindex.html" />
+    <link rel="search" title="Pesquisar" href="../../search.html" />
+   
+  <link rel="stylesheet" href="../../_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <h1>Código fonte de bioinf.motifs</h1><div class="highlight"><pre>
+<span></span><span class="sd">"""Motivos e padrões em sequências biológicas.</span>
+
+<span class="sd">O módulo reúne quatro grupos de funcionalidades:</span>
+
+<span class="sd">* **Procura de padrões** com ambiguidades IUPAC de DNA</span>
+<span class="sd">  (:func:`iupac2re`, :func:`procurar_padrao`, :func:`procurar_regex`).</span>
+<span class="sd">* **Padrões PROSITE** convertidos em expressões regulares</span>
+<span class="sd">  (:func:`PROSITE2re`).</span>
+<span class="sd">* **Enzimas de restrição**: expressão regular, posições de corte e</span>
+<span class="sd">  fragmentação (:func:`enzyme2re`, :func:`posicoes_corte`,</span>
+<span class="sd">  :func:`fragmentar`).</span>
+<span class="sd">* **Modelos probabilísticos** de motivos (:class:`PWM`, :class:`PSSM`), com</span>
+<span class="sd">  as funções :func:`pwm`, :func:`prob_seq` e :func:`seq_mais_provavel` ao</span>
+<span class="sd">  estilo das aulas.</span>
+
+<span class="sd">Convenções:</span>
+
+<span class="sd">* As sequências e os padrões IUPAC/PROSITE são convertidos para maiúsculas;</span>
+<span class="sd">  as expressões regulares de :func:`procurar_regex` **não** são alteradas.</span>
+<span class="sd">* As posições são índices a partir de 0.</span>
+<span class="sd">* Por omissão, as ocorrências podem **sobrepor-se** (como em</span>
+<span class="sd">  ``(?=(padrao))``), por exemplo ``AA`` ocorre duas vezes em ``AAA``.</span>
+<span class="sd">* Os sítios de restrição só consideram cortes **dentro** do sítio e na cadeia</span>
+<span class="sd">  de cima; um corte nas extremidades da sequência não gera fragmentos.</span>
+<span class="sd">* O fundo (*background*) do :class:`PSSM` é uniforme, ``1 / len(alfabeto)``,</span>
+<span class="sd">  como nas aulas.</span>
+<span class="sd">"""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Dict</span><span class="p">,</span> <span class="n">List</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Sequence</span><span class="p">,</span> <span class="n">Tuple</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">bioinf.sequencias</span><span class="w"> </span><span class="kn">import</span> <span class="n">validar_dna</span>
+
+<span class="c1">#: Códigos IUPAC de DNA e as bases que cada um representa.</span>
+<span class="n">IUPAC_DNA</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="s2">"A"</span><span class="p">:</span> <span class="s2">"A"</span><span class="p">,</span> <span class="s2">"C"</span><span class="p">:</span> <span class="s2">"C"</span><span class="p">,</span> <span class="s2">"G"</span><span class="p">:</span> <span class="s2">"G"</span><span class="p">,</span> <span class="s2">"T"</span><span class="p">:</span> <span class="s2">"T"</span><span class="p">,</span>
+    <span class="s2">"R"</span><span class="p">:</span> <span class="s2">"AG"</span><span class="p">,</span> <span class="s2">"Y"</span><span class="p">:</span> <span class="s2">"CT"</span><span class="p">,</span> <span class="s2">"S"</span><span class="p">:</span> <span class="s2">"CG"</span><span class="p">,</span> <span class="s2">"W"</span><span class="p">:</span> <span class="s2">"AT"</span><span class="p">,</span> <span class="s2">"K"</span><span class="p">:</span> <span class="s2">"GT"</span><span class="p">,</span> <span class="s2">"M"</span><span class="p">:</span> <span class="s2">"AC"</span><span class="p">,</span>
+    <span class="s2">"B"</span><span class="p">:</span> <span class="s2">"CGT"</span><span class="p">,</span> <span class="s2">"D"</span><span class="p">:</span> <span class="s2">"AGT"</span><span class="p">,</span> <span class="s2">"H"</span><span class="p">:</span> <span class="s2">"ACT"</span><span class="p">,</span> <span class="s2">"V"</span><span class="p">:</span> <span class="s2">"ACG"</span><span class="p">,</span> <span class="s2">"N"</span><span class="p">:</span> <span class="s2">"ACGT"</span><span class="p">,</span>
+<span class="p">}</span>
+
+<span class="c1">#: Os 20 aminoácidos canónicos, em código de uma letra.</span>
+<span class="n">AMINOACIDOS</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"ACDEFGHIKLMNPQRSTVWY"</span>
+
+<span class="n">ENZIMAS</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="s2">"EcoRI"</span><span class="p">:</span> <span class="s2">"G^AATTC"</span><span class="p">,</span> <span class="s2">"BamHI"</span><span class="p">:</span> <span class="s2">"G^GATCC"</span><span class="p">,</span> <span class="s2">"HindIII"</span><span class="p">:</span> <span class="s2">"A^AGCTT"</span><span class="p">,</span>
+    <span class="s2">"SmaI"</span><span class="p">:</span> <span class="s2">"CCC^GGG"</span><span class="p">,</span> <span class="s2">"NotI"</span><span class="p">:</span> <span class="s2">"GC^GGCCGC"</span><span class="p">,</span> <span class="s2">"XhoI"</span><span class="p">:</span> <span class="s2">"C^TCGAG"</span><span class="p">,</span>
+    <span class="s2">"PstI"</span><span class="p">:</span> <span class="s2">"CTGCA^G"</span><span class="p">,</span> <span class="s2">"SalI"</span><span class="p">:</span> <span class="s2">"G^TCGAC"</span><span class="p">,</span> <span class="s2">"KpnI"</span><span class="p">:</span> <span class="s2">"GGTAC^C"</span><span class="p">,</span>
+    <span class="s2">"SacI"</span><span class="p">:</span> <span class="s2">"GAGCT^C"</span><span class="p">,</span> <span class="s2">"EcoRV"</span><span class="p">:</span> <span class="s2">"GAT^ATC"</span><span class="p">,</span> <span class="s2">"HaeIII"</span><span class="p">:</span> <span class="s2">"GG^CC"</span><span class="p">,</span>
+    <span class="s2">"AluI"</span><span class="p">:</span> <span class="s2">"AG^CT"</span><span class="p">,</span> <span class="s2">"TaqI"</span><span class="p">:</span> <span class="s2">"T^CGA"</span><span class="p">,</span> <span class="s2">"MspI"</span><span class="p">:</span> <span class="s2">"C^CGG"</span><span class="p">,</span>
+    <span class="s2">"NcoI"</span><span class="p">:</span> <span class="s2">"C^CATGG"</span><span class="p">,</span> <span class="s2">"NdeI"</span><span class="p">:</span> <span class="s2">"CA^TATG"</span><span class="p">,</span> <span class="s2">"XbaI"</span><span class="p">:</span> <span class="s2">"T^CTAGA"</span><span class="p">,</span>
+    <span class="s2">"SpeI"</span><span class="p">:</span> <span class="s2">"A^CTAGT"</span><span class="p">,</span> <span class="s2">"BglII"</span><span class="p">:</span> <span class="s2">"A^GATCT"</span><span class="p">,</span> <span class="s2">"ApaI"</span><span class="p">:</span> <span class="s2">"GGGCC^C"</span><span class="p">,</span>
+    <span class="s2">"ClaI"</span><span class="p">:</span> <span class="s2">"AT^CGAT"</span><span class="p">,</span> <span class="s2">"HincII"</span><span class="p">:</span> <span class="s2">"GTY^RAC"</span><span class="p">,</span> <span class="s2">"MboI"</span><span class="p">:</span> <span class="s2">"^GATC"</span><span class="p">,</span>
+<span class="p">}</span>
+
+<span class="n">_ANCORAS</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"&lt;"</span><span class="p">:</span> <span class="s2">"^"</span><span class="p">,</span> <span class="s2">"&gt;"</span><span class="p">:</span> <span class="s2">"$"</span><span class="p">}</span>
+<span class="n">_RE_ELEMENTO_PROSITE</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span>
+    <span class="sa">r</span><span class="s2">"(?P&lt;base&gt;[A-Z]|\[[A-Z&lt;&gt;]+\]|\{[A-Z]+\})"</span>
+    <span class="sa">r</span><span class="s2">"(?:\((?P&lt;minimo&gt;\d+)(?:,(?P&lt;maximo&gt;\d+))?\))?"</span>
+<span class="p">)</span>
+<span class="n">_TOLERANCIA_RELATIVA</span> <span class="o">=</span> <span class="mf">1e-9</span>
+
+<span class="n">__all__</span> <span class="o">=</span> <span class="p">[</span>
+    <span class="s2">"IUPAC_DNA"</span><span class="p">,</span> <span class="s2">"AMINOACIDOS"</span><span class="p">,</span>
+    <span class="s2">"ENZIMAS"</span><span class="p">,</span> <span class="s2">"iupac2re"</span><span class="p">,</span> <span class="s2">"procurar_regex"</span><span class="p">,</span> <span class="s2">"procurar_padrao"</span><span class="p">,</span>
+    <span class="s2">"PROSITE2re"</span><span class="p">,</span> <span class="s2">"enzyme2re"</span><span class="p">,</span> <span class="s2">"posicao_corte"</span><span class="p">,</span> <span class="s2">"posicoes_corte"</span><span class="p">,</span>
+    <span class="s2">"fragmentar"</span><span class="p">,</span> <span class="s2">"PWM"</span><span class="p">,</span> <span class="s2">"PSSM"</span><span class="p">,</span> <span class="s2">"pwm"</span><span class="p">,</span> <span class="s2">"prob_seq"</span><span class="p">,</span> <span class="s2">"seq_mais_provavel"</span><span class="p">,</span>
+<span class="p">]</span>
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Auxiliares</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_exigir_texto</span><span class="p">(</span><span class="n">valor</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">nome</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Garante uma ``str`` e devolve-a tal como foi recebida."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">valor</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">nome</span><span class="si">}</span><span class="s2"> deve ser uma string, não </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">valor</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">."</span>
+        <span class="p">)</span>
+    <span class="k">return</span> <span class="n">valor</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_como_texto</span><span class="p">(</span><span class="n">valor</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">nome</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Garante uma ``str`` e devolve-a em maiúsculas."""</span>
+    <span class="k">return</span> <span class="n">_exigir_texto</span><span class="p">(</span><span class="n">valor</span><span class="p">,</span> <span class="n">nome</span><span class="p">)</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_texto_nao_vazio</span><span class="p">(</span><span class="n">valor</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">nome</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Como :func:`_como_texto`, mas rejeita a string vazia."""</span>
+    <span class="n">texto</span> <span class="o">=</span> <span class="n">_como_texto</span><span class="p">(</span><span class="n">valor</span><span class="p">,</span> <span class="n">nome</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">texto</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">nome</span><span class="si">}</span><span class="s2"> não pode ser vazio."</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">texto</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_compilar</span><span class="p">(</span><span class="n">regex</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"re.Pattern[str]"</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Compila uma expressão regular, convertendo erros em ``ValueError``."""</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">re</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">regex</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">re</span><span class="o">.</span><span class="n">error</span> <span class="k">as</span> <span class="n">erro</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Expressão regular inválida: </span><span class="si">{</span><span class="n">erro</span><span class="si">}</span><span class="s2">."</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="kc">None</span>
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Padrões com ambiguidades IUPAC</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<div class="viewcode-block" id="iupac2re">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.iupac2re">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">iupac2re</span><span class="p">(</span><span class="n">padrao</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Converte um padrão de DNA com códigos IUPAC numa expressão regular.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        padrao (str): Padrão com símbolos IUPAC (A, C, G, T, R, Y, S, W, K,</span>
+<span class="sd">            M, B, D, H, V, N), em maiúsculas ou minúsculas.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        str: Expressão regular equivalente (``R`` vira ``[AG]``, etc.).</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``padrao`` não for uma string.</span>
+<span class="sd">        ValueError: Se o padrão for vazio ou tiver símbolos não IUPAC.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; iupac2re("GTYRAC")</span>
+<span class="sd">        'GT[CT][AG]AC'</span>
+<span class="sd">    """</span>
+    <span class="n">texto</span> <span class="o">=</span> <span class="n">_texto_nao_vazio</span><span class="p">(</span><span class="n">padrao</span><span class="p">,</span> <span class="s2">"O padrão"</span><span class="p">)</span>
+    <span class="n">invalidos</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="nb">set</span><span class="p">(</span><span class="n">texto</span><span class="p">)</span> <span class="o">-</span> <span class="nb">set</span><span class="p">(</span><span class="n">IUPAC_DNA</span><span class="p">))</span>
+    <span class="k">if</span> <span class="n">invalidos</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"Símbolos IUPAC inválidos: </span><span class="si">{</span><span class="s1">', '</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">invalidos</span><span class="p">)</span><span class="si">}</span><span class="s2">."</span>
+        <span class="p">)</span>
+    <span class="n">classes</span> <span class="o">=</span> <span class="p">(</span><span class="n">IUPAC_DNA</span><span class="p">[</span><span class="n">s</span><span class="p">]</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">texto</span><span class="p">)</span>
+    <span class="k">return</span> <span class="s2">""</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">b</span> <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">b</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span> <span class="k">else</span> <span class="sa">f</span><span class="s2">"[</span><span class="si">{</span><span class="n">b</span><span class="si">}</span><span class="s2">]"</span> <span class="k">for</span> <span class="n">b</span> <span class="ow">in</span> <span class="n">classes</span><span class="p">)</span></div>
+
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_ocorrencias_sobrepostas</span><span class="p">(</span>
+    <span class="n">er</span><span class="p">:</span> <span class="s2">"re.Pattern[str]"</span><span class="p">,</span> <span class="n">texto</span><span class="p">:</span> <span class="nb">str</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="n">Tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]:</span>
+<span class="w">    </span><span class="sd">"""Todas as ocorrências de ``er`` em ``texto``, mesmo sobrepostas.</span>
+
+<span class="sd">    Continua a procura uma posição depois do início de cada ocorrência.</span>
+<span class="sd">    Como a expressão não é embrulhada noutra, preservam-se as suas flags</span>
+<span class="sd">    (por exemplo ``(?i)``) e âncoras.</span>
+<span class="sd">    """</span>
+    <span class="n">ocorrencias</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="n">Tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="n">posicao</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="k">while</span> <span class="n">posicao</span> <span class="o">&lt;=</span> <span class="nb">len</span><span class="p">(</span><span class="n">texto</span><span class="p">):</span>
+        <span class="n">encontrada</span> <span class="o">=</span> <span class="n">er</span><span class="o">.</span><span class="n">search</span><span class="p">(</span><span class="n">texto</span><span class="p">,</span> <span class="n">posicao</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">encontrada</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">break</span>
+        <span class="n">ocorrencias</span><span class="o">.</span><span class="n">append</span><span class="p">((</span><span class="n">encontrada</span><span class="o">.</span><span class="n">start</span><span class="p">(),</span> <span class="n">encontrada</span><span class="o">.</span><span class="n">group</span><span class="p">()))</span>
+        <span class="n">posicao</span> <span class="o">=</span> <span class="n">encontrada</span><span class="o">.</span><span class="n">start</span><span class="p">()</span> <span class="o">+</span> <span class="mi">1</span>
+    <span class="k">return</span> <span class="n">ocorrencias</span>
+
+
+<div class="viewcode-block" id="procurar_regex">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.procurar_regex">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">procurar_regex</span><span class="p">(</span>
+    <span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">regex</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">sobrepostas</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="n">Tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]:</span>
+<span class="w">    </span><span class="sd">"""Procura todas as ocorrências de uma expressão regular numa sequência.</span>
+
+<span class="sd">    A sequência é convertida para maiúsculas, mas a expressão regular é</span>
+<span class="sd">    usada **tal como foi escrita**: escapes como ``\\d`` ou ``\\b`` e flags</span>
+<span class="sd">    como ``(?i)`` mantêm o seu significado. Como a sequência fica em</span>
+<span class="sd">    maiúsculas, escreva a expressão em maiúsculas ou use ``(?i)``.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq (str): Sequência onde procurar (convertida para maiúsculas).</span>
+<span class="sd">        regex (str): Expressão regular (não é alterada).</span>
+<span class="sd">        sobrepostas (bool): Se ``True``, devolve também ocorrências que se</span>
+<span class="sd">            sobrepõem. Default: ``True``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        List[Tuple[int, str]]: Pares ``(posição inicial, texto encontrado)``,</span>
+<span class="sd">        por ordem crescente. Lista vazia se não houver ocorrências.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seq`` ou ``regex`` não forem strings.</span>
+<span class="sd">        ValueError: Se ``regex`` for vazia ou inválida.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; procurar_regex("AAA", "AA")</span>
+<span class="sd">        [(0, 'AA'), (1, 'AA')]</span>
+<span class="sd">        &gt;&gt;&gt; procurar_regex("AAA", "AA", sobrepostas=False)</span>
+<span class="sd">        [(0, 'AA')]</span>
+<span class="sd">        &gt;&gt;&gt; procurar_regex("AT GC", r"\\s")</span>
+<span class="sd">        [(2, ' ')]</span>
+<span class="sd">        &gt;&gt;&gt; procurar_regex("atg", "(?i)atg")</span>
+<span class="sd">        [(0, 'ATG')]</span>
+<span class="sd">    """</span>
+    <span class="n">texto</span> <span class="o">=</span> <span class="n">_como_texto</span><span class="p">(</span><span class="n">seq</span><span class="p">,</span> <span class="s2">"A sequência"</span><span class="p">)</span>
+    <span class="n">expressao</span> <span class="o">=</span> <span class="n">_exigir_texto</span><span class="p">(</span><span class="n">regex</span><span class="p">,</span> <span class="s2">"A expressão regular"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">expressao</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"A expressão regular não pode ser vazia."</span><span class="p">)</span>
+    <span class="n">er</span> <span class="o">=</span> <span class="n">_compilar</span><span class="p">(</span><span class="n">expressao</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">sobrepostas</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">_ocorrencias_sobrepostas</span><span class="p">(</span><span class="n">er</span><span class="p">,</span> <span class="n">texto</span><span class="p">)</span>
+    <span class="k">return</span> <span class="p">[(</span><span class="n">m</span><span class="o">.</span><span class="n">start</span><span class="p">(),</span> <span class="n">m</span><span class="o">.</span><span class="n">group</span><span class="p">())</span> <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="n">er</span><span class="o">.</span><span class="n">finditer</span><span class="p">(</span><span class="n">texto</span><span class="p">)]</span></div>
+
+
+
+<div class="viewcode-block" id="procurar_padrao">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.procurar_padrao">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">procurar_padrao</span><span class="p">(</span>
+    <span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">padrao</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">sobrepostas</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="n">Tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]:</span>
+<span class="w">    </span><span class="sd">"""Procura um padrão de DNA com ambiguidades IUPAC numa sequência.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq (str): Sequência de DNA.</span>
+<span class="sd">        padrao (str): Padrão com símbolos IUPAC (ver :func:`iupac2re`).</span>
+<span class="sd">        sobrepostas (bool): Se ``True``, aceita ocorrências sobrepostas.</span>
+<span class="sd">            Default: ``True``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        List[Tuple[int, str]]: Pares ``(posição inicial, texto encontrado)``.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seq`` ou ``padrao`` não forem strings.</span>
+<span class="sd">        ValueError: Se o padrão for vazio ou tiver símbolos não IUPAC.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; procurar_padrao("AATTGATT", "RATT")</span>
+<span class="sd">        [(0, 'AATT'), (4, 'GATT')]</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">procurar_regex</span><span class="p">(</span><span class="n">seq</span><span class="p">,</span> <span class="n">iupac2re</span><span class="p">(</span><span class="n">padrao</span><span class="p">),</span> <span class="n">sobrepostas</span><span class="p">)</span></div>
+
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># PROSITE -&gt; expressão regular</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_validar_aminoacidos</span><span class="p">(</span><span class="n">letras</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">elemento</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Exige letras de aminoácidos (não vazias) num elemento PROSITE."""</span>
+    <span class="n">invalidas</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="nb">set</span><span class="p">(</span><span class="n">letras</span><span class="p">)</span> <span class="o">-</span> <span class="nb">set</span><span class="p">(</span><span class="n">AMINOACIDOS</span><span class="p">))</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">letras</span> <span class="ow">or</span> <span class="n">invalidas</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Aminoácidos inválidos em </span><span class="si">{</span><span class="n">elemento</span><span class="si">!r}</span><span class="s2">."</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">letras</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_classe2re</span><span class="p">(</span><span class="n">conteudo</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">elemento</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Converte o interior de ``[...]``; ``&lt;`` e ``&gt;`` viram ``^`` e ``$``."""</span>
+    <span class="n">ancoras</span> <span class="o">=</span> <span class="p">[</span><span class="n">_ANCORAS</span><span class="p">[</span><span class="n">c</span><span class="p">]</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="s2">"&lt;&gt;"</span> <span class="k">if</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">conteudo</span><span class="p">]</span>
+    <span class="n">letras</span> <span class="o">=</span> <span class="n">conteudo</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"&lt;"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"&gt;"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span>
+    <span class="n">classe</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"[</span><span class="si">{</span><span class="n">_validar_aminoacidos</span><span class="p">(</span><span class="n">letras</span><span class="p">,</span><span class="w"> </span><span class="n">elemento</span><span class="p">)</span><span class="si">}</span><span class="s2">]"</span>
+    <span class="k">return</span> <span class="sa">f</span><span class="s2">"(?:</span><span class="si">{</span><span class="s1">'|'</span><span class="o">.</span><span class="n">join</span><span class="p">([</span><span class="n">classe</span><span class="p">]</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">ancoras</span><span class="p">)</span><span class="si">}</span><span class="s2">)"</span> <span class="k">if</span> <span class="n">ancoras</span> <span class="k">else</span> <span class="n">classe</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_base2re</span><span class="p">(</span><span class="n">base</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">elemento</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Converte a parte base de um elemento PROSITE."""</span>
+    <span class="k">if</span> <span class="n">base</span> <span class="o">==</span> <span class="s2">"X"</span><span class="p">:</span>
+        <span class="k">return</span> <span class="s2">"."</span>
+    <span class="k">if</span> <span class="n">base</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"["</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">_classe2re</span><span class="p">(</span><span class="n">base</span><span class="p">[</span><span class="mi">1</span><span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">elemento</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">base</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"{"</span><span class="p">:</span>
+        <span class="k">return</span> <span class="sa">f</span><span class="s2">"[^</span><span class="si">{</span><span class="n">_validar_aminoacidos</span><span class="p">(</span><span class="n">base</span><span class="p">[</span><span class="mi">1</span><span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span><span class="w"> </span><span class="n">elemento</span><span class="p">)</span><span class="si">}</span><span class="s2">]"</span>
+    <span class="k">return</span> <span class="n">_validar_aminoacidos</span><span class="p">(</span><span class="n">base</span><span class="p">,</span> <span class="n">elemento</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_repeticao2re</span><span class="p">(</span><span class="n">minimo</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span> <span class="n">maximo</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Converte ``(n)`` ou ``(n,m)`` no quantificador ``{n}`` ou ``{n,m}``."""</span>
+    <span class="k">if</span> <span class="n">minimo</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="s2">""</span>
+    <span class="k">if</span> <span class="n">maximo</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="se">{{</span><span class="si">{</span><span class="nb">int</span><span class="p">(</span><span class="n">minimo</span><span class="p">)</span><span class="si">}</span><span class="se">}}</span><span class="s2">"</span>
+    <span class="k">if</span> <span class="nb">int</span><span class="p">(</span><span class="n">maximo</span><span class="p">)</span> <span class="o">&lt;</span> <span class="nb">int</span><span class="p">(</span><span class="n">minimo</span><span class="p">)</span> <span class="ow">or</span> <span class="nb">int</span><span class="p">(</span><span class="n">maximo</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Intervalo inválido (</span><span class="si">{</span><span class="n">minimo</span><span class="si">}</span><span class="s2">,</span><span class="si">{</span><span class="n">maximo</span><span class="si">}</span><span class="s2">)."</span><span class="p">)</span>
+    <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="se">{{</span><span class="si">{</span><span class="nb">int</span><span class="p">(</span><span class="n">minimo</span><span class="p">)</span><span class="si">}</span><span class="s2">,</span><span class="si">{</span><span class="nb">int</span><span class="p">(</span><span class="n">maximo</span><span class="p">)</span><span class="si">}</span><span class="se">}}</span><span class="s2">"</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_elemento2re</span><span class="p">(</span><span class="n">elemento</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Converte um elemento PROSITE (ex.: ``x(2,4)``, ``[ST]``, ``{P}``)."""</span>
+    <span class="n">partes</span> <span class="o">=</span> <span class="n">_RE_ELEMENTO_PROSITE</span><span class="o">.</span><span class="n">fullmatch</span><span class="p">(</span><span class="n">elemento</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">partes</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Elemento PROSITE inválido: </span><span class="si">{</span><span class="n">elemento</span><span class="si">!r}</span><span class="s2">."</span><span class="p">)</span>
+    <span class="n">base</span> <span class="o">=</span> <span class="n">_base2re</span><span class="p">(</span><span class="n">partes</span><span class="p">[</span><span class="s2">"base"</span><span class="p">],</span> <span class="n">elemento</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">base</span> <span class="o">+</span> <span class="n">_repeticao2re</span><span class="p">(</span><span class="n">partes</span><span class="p">[</span><span class="s2">"minimo"</span><span class="p">],</span> <span class="n">partes</span><span class="p">[</span><span class="s2">"maximo"</span><span class="p">])</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_separar_ancoras</span><span class="p">(</span><span class="n">texto</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">bool</span><span class="p">,</span> <span class="nb">str</span><span class="p">,</span> <span class="nb">bool</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Separa as âncoras ``&lt;`` (início) e ``&gt;`` (fim) do corpo do padrão."""</span>
+    <span class="n">inicio</span> <span class="o">=</span> <span class="n">texto</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"&lt;"</span><span class="p">)</span>
+    <span class="n">corpo</span> <span class="o">=</span> <span class="n">texto</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span> <span class="k">if</span> <span class="n">inicio</span> <span class="k">else</span> <span class="n">texto</span>
+    <span class="n">fim</span> <span class="o">=</span> <span class="n">corpo</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">"&gt;"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">inicio</span><span class="p">,</span> <span class="n">corpo</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="k">if</span> <span class="n">fim</span> <span class="k">else</span> <span class="n">corpo</span><span class="p">,</span> <span class="n">fim</span>
+
+
+<div class="viewcode-block" id="PROSITE2re">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.PROSITE2re">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">PROSITE2re</span><span class="p">(</span><span class="n">padrao</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>  <span class="c1"># noqa: N802 (nome em maiúsculas)</span>
+<span class="w">    </span><span class="sd">"""Converte um padrão PROSITE numa expressão regular.</span>
+
+<span class="sd">    Regras: ``x`` é qualquer aminoácido (``.``); ``[ST]`` é um de vários;</span>
+<span class="sd">    ``{P}`` é qualquer exceto os listados (``[^P]``); ``(n)`` e ``(n,m)``</span>
+<span class="sd">    são repetições; ``&lt;`` e ``&gt;`` são as âncoras N- e C-terminal (``^`` e</span>
+<span class="sd">    ``$``), e ``[G&gt;]`` significa «G ou fim da sequência». O ponto final do</span>
+<span class="sd">    padrão é opcional.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        padrao (str): Padrão PROSITE, com elementos separados por ``-``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        str: Expressão regular (em maiúsculas).</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``padrao`` não for uma string.</span>
+<span class="sd">        ValueError: Se o padrão for vazio ou tiver elementos, aminoácidos ou</span>
+<span class="sd">            repetições inválidos.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; PROSITE2re("N-{P}-[ST]-{P}.")</span>
+<span class="sd">        'N[^P][ST][^P]'</span>
+<span class="sd">        &gt;&gt;&gt; PROSITE2re("&lt;M-x(2,3)-[LI]&gt;")</span>
+<span class="sd">        '^M.{2,3}[LI]$'</span>
+<span class="sd">    """</span>
+    <span class="n">texto</span> <span class="o">=</span> <span class="n">_texto_nao_vazio</span><span class="p">(</span><span class="n">padrao</span><span class="p">,</span> <span class="s2">"O padrão PROSITE"</span><span class="p">)</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">texto</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">"."</span><span class="p">):</span>
+        <span class="n">texto</span> <span class="o">=</span> <span class="n">texto</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+    <span class="n">inicio</span><span class="p">,</span> <span class="n">texto</span><span class="p">,</span> <span class="n">fim</span> <span class="o">=</span> <span class="n">_separar_ancoras</span><span class="p">(</span><span class="n">texto</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">texto</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"O padrão PROSITE não tem elementos."</span><span class="p">)</span>
+    <span class="n">corpo</span> <span class="o">=</span> <span class="s2">""</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">_elemento2re</span><span class="p">(</span><span class="n">e</span><span class="p">)</span> <span class="k">for</span> <span class="n">e</span> <span class="ow">in</span> <span class="n">texto</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"-"</span><span class="p">))</span>
+    <span class="k">return</span> <span class="p">(</span><span class="s2">"^"</span> <span class="k">if</span> <span class="n">inicio</span> <span class="k">else</span> <span class="s2">""</span><span class="p">)</span> <span class="o">+</span> <span class="n">corpo</span> <span class="o">+</span> <span class="p">(</span><span class="s2">"$"</span> <span class="k">if</span> <span class="n">fim</span> <span class="k">else</span> <span class="s2">""</span><span class="p">)</span></div>
+
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Enzimas de restrição</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_separar_corte</span><span class="p">(</span><span class="n">site</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Separa o sítio do marcador ``^``; o deslocamento é -1 se não houver."""</span>
+    <span class="n">texto</span> <span class="o">=</span> <span class="n">_texto_nao_vazio</span><span class="p">(</span><span class="n">site</span><span class="p">,</span> <span class="s2">"O sítio de restrição"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">texto</span><span class="o">.</span><span class="n">count</span><span class="p">(</span><span class="s2">"^"</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"O sítio de restrição só pode ter um '^'."</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">texto</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"^"</span><span class="p">,</span> <span class="s2">""</span><span class="p">),</span> <span class="n">texto</span><span class="o">.</span><span class="n">find</span><span class="p">(</span><span class="s2">"^"</span><span class="p">)</span>
+
+
+<div class="viewcode-block" id="enzyme2re">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.enzyme2re">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">enzyme2re</span><span class="p">(</span><span class="n">site</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Converte o sítio de uma enzima de restrição numa expressão regular.</span>
+
+<span class="sd">    O marcador de corte ``^`` é removido e os códigos IUPAC são expandidos.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        site (str): Sítio com ``^`` opcional, por exemplo ``"G^AATTC"``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        str: Expressão regular do sítio de reconhecimento.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``site`` não for uma string.</span>
+<span class="sd">        ValueError: Se for vazio, tiver mais de um ``^`` ou símbolos não</span>
+<span class="sd">            IUPAC.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; enzyme2re("G^AATTC")</span>
+<span class="sd">        'GAATTC'</span>
+<span class="sd">        &gt;&gt;&gt; enzyme2re("GTY^RAC")</span>
+<span class="sd">        'GT[CT][AG]AC'</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">iupac2re</span><span class="p">(</span><span class="n">_separar_corte</span><span class="p">(</span><span class="n">site</span><span class="p">)[</span><span class="mi">0</span><span class="p">])</span></div>
+
+
+
+<div class="viewcode-block" id="posicao_corte">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.posicao_corte">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">posicao_corte</span><span class="p">(</span><span class="n">site</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Devolve o deslocamento do corte dentro do sítio de reconhecimento.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        site (str): Sítio com exatamente um ``^``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        int: Número de bases antes do ``^`` (0 a ``len(sítio)``).</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``site`` não for uma string.</span>
+<span class="sd">        ValueError: Se não tiver exatamente um ``^`` ou for inválido.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; posicao_corte("G^AATTC")</span>
+<span class="sd">        1</span>
+<span class="sd">        &gt;&gt;&gt; posicao_corte("CTGCA^G")</span>
+<span class="sd">        5</span>
+<span class="sd">    """</span>
+    <span class="n">padrao</span><span class="p">,</span> <span class="n">deslocamento</span> <span class="o">=</span> <span class="n">_separar_corte</span><span class="p">(</span><span class="n">site</span><span class="p">)</span>
+    <span class="n">iupac2re</span><span class="p">(</span><span class="n">padrao</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">deslocamento</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"O sítio de restrição não indica o corte com '^'."</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">deslocamento</span></div>
+
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_como_dna</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Garante DNA válido (A, C, G, T) e devolve-o em maiúsculas."""</span>
+    <span class="n">texto</span> <span class="o">=</span> <span class="n">_como_texto</span><span class="p">(</span><span class="n">seq</span><span class="p">,</span> <span class="s2">"A sequência"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">validar_dna</span><span class="p">(</span><span class="n">texto</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"A sequência não é DNA válido (A, C, G, T)."</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">texto</span>
+
+
+<div class="viewcode-block" id="posicoes_corte">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.posicoes_corte">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">posicoes_corte</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">site</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Calcula as posições de corte de uma enzima numa sequência de DNA.</span>
+
+<span class="sd">    Uma posição ``p`` significa que o corte ocorre entre ``seq[p - 1]`` e</span>
+<span class="sd">    ``seq[p]``. Consideram-se sítios sobrepostos. Cortes nas extremidades</span>
+<span class="sd">    (``p == 0`` ou ``p == len(seq)``) são ignorados, pois não separam</span>
+<span class="sd">    nenhum fragmento.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq (str): Sequência de DNA.</span>
+<span class="sd">        site (str): Sítio com exatamente um ``^`` (ver :data:`ENZIMAS`).</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        List[int]: Posições de corte, ordenadas e sem repetições.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seq`` ou ``site`` não forem strings.</span>
+<span class="sd">        ValueError: Se ``seq`` não for DNA, ou o sítio for inválido ou sem</span>
+<span class="sd">            ``^``.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; posicoes_corte("AAGAATTCAAGAATTCTT", "G^AATTC")</span>
+<span class="sd">        [3, 11]</span>
+<span class="sd">    """</span>
+    <span class="n">deslocamento</span> <span class="o">=</span> <span class="n">posicao_corte</span><span class="p">(</span><span class="n">site</span><span class="p">)</span>
+    <span class="n">texto</span> <span class="o">=</span> <span class="n">_como_dna</span><span class="p">(</span><span class="n">seq</span><span class="p">)</span>
+    <span class="n">ocorrencias</span> <span class="o">=</span> <span class="n">procurar_regex</span><span class="p">(</span><span class="n">texto</span><span class="p">,</span> <span class="n">enzyme2re</span><span class="p">(</span><span class="n">site</span><span class="p">))</span>
+    <span class="n">cortes</span> <span class="o">=</span> <span class="p">{</span><span class="n">inicio</span> <span class="o">+</span> <span class="n">deslocamento</span> <span class="k">for</span> <span class="n">inicio</span><span class="p">,</span> <span class="n">_</span> <span class="ow">in</span> <span class="n">ocorrencias</span><span class="p">}</span>
+    <span class="k">return</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">c</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">cortes</span> <span class="k">if</span> <span class="mi">0</span> <span class="o">&lt;</span> <span class="n">c</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">texto</span><span class="p">))</span></div>
+
+
+
+<div class="viewcode-block" id="fragmentar">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.fragmentar">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">fragmentar</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">site</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Fragmenta uma sequência de DNA nos cortes de uma enzima.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq (str): Sequência de DNA (não vazia).</span>
+<span class="sd">        site (str): Sítio com exatamente um ``^`` (ver :data:`ENZIMAS`).</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        List[str]: Fragmentos pela ordem original; a sua concatenação</span>
+<span class="sd">        reproduz a sequência. Sem cortes, devolve ``[seq]``.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seq`` ou ``site`` não forem strings.</span>
+<span class="sd">        ValueError: Se ``seq`` for vazia ou não for DNA, ou o sítio for</span>
+<span class="sd">            inválido ou sem ``^``.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; fragmentar("AAGAATTCAAGAATTCTT", "G^AATTC")</span>
+<span class="sd">        ['AAG', 'AATTCAAG', 'AATTCTT']</span>
+<span class="sd">    """</span>
+    <span class="n">texto</span> <span class="o">=</span> <span class="n">_como_dna</span><span class="p">(</span><span class="n">seq</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">texto</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"A sequência não pode ser vazia."</span><span class="p">)</span>
+    <span class="n">limites</span> <span class="o">=</span> <span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">+</span> <span class="n">posicoes_corte</span><span class="p">(</span><span class="n">texto</span><span class="p">,</span> <span class="n">site</span><span class="p">)</span> <span class="o">+</span> <span class="p">[</span><span class="nb">len</span><span class="p">(</span><span class="n">texto</span><span class="p">)]</span>
+    <span class="k">return</span> <span class="p">[</span><span class="n">texto</span><span class="p">[</span><span class="n">a</span><span class="p">:</span><span class="n">b</span><span class="p">]</span> <span class="k">for</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">limites</span><span class="p">,</span> <span class="n">limites</span><span class="p">[</span><span class="mi">1</span><span class="p">:])]</span></div>
+
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># PWM e PSSM</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_validar_alfabeto</span><span class="p">(</span><span class="n">alfabeto</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Exige um alfabeto não vazio e sem símbolos repetidos."""</span>
+    <span class="n">texto</span> <span class="o">=</span> <span class="n">_texto_nao_vazio</span><span class="p">(</span><span class="n">alfabeto</span><span class="p">,</span> <span class="s2">"O alfabeto"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="nb">set</span><span class="p">(</span><span class="n">texto</span><span class="p">))</span> <span class="o">!=</span> <span class="nb">len</span><span class="p">(</span><span class="n">texto</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"O alfabeto não pode ter símbolos repetidos."</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">texto</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_validar_pseudocount</span><span class="p">(</span><span class="n">pseudocount</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Exige um número finito e não negativo (``bool`` não é aceite)."""</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">pseudocount</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span>
+        <span class="n">pseudocount</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">)</span>
+    <span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"A pseudocontagem deve ser um número."</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">pseudocount</span><span class="p">)</span> <span class="ow">or</span> <span class="n">pseudocount</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"A pseudocontagem deve ser finita e não negativa."</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">pseudocount</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_validar_motivos</span><span class="p">(</span><span class="n">seqs</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">alfabeto</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Valida as sequências do motivo: mesmo tamanho e símbolos do alfabeto."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">seqs</span><span class="p">,</span> <span class="p">(</span><span class="nb">list</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">)):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"seqs deve ser uma lista ou tuplo de strings."</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">seqs</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"seqs não pode ser vazia."</span><span class="p">)</span>
+    <span class="n">motivos</span> <span class="o">=</span> <span class="p">[</span><span class="n">_texto_nao_vazio</span><span class="p">(</span><span class="n">s</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"seqs[</span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">]"</span><span class="p">)</span> <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">s</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">seqs</span><span class="p">)]</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">({</span><span class="nb">len</span><span class="p">(</span><span class="n">m</span><span class="p">)</span> <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="n">motivos</span><span class="p">})</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Todas as sequências devem ter o mesmo tamanho."</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">motivo</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">motivos</span><span class="p">):</span>
+        <span class="n">_validar_simbolos</span><span class="p">(</span><span class="n">motivo</span><span class="p">,</span> <span class="n">alfabeto</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"seqs[</span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">]"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">motivos</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_validar_simbolos</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">alfabeto</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">nome</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Exige que todos os símbolos de ``seq`` pertençam ao alfabeto."""</span>
+    <span class="n">invalidos</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="nb">set</span><span class="p">(</span><span class="n">seq</span><span class="p">)</span> <span class="o">-</span> <span class="nb">set</span><span class="p">(</span><span class="n">alfabeto</span><span class="p">))</span>
+    <span class="k">if</span> <span class="n">invalidos</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">nome</span><span class="si">}</span><span class="s2"> tem símbolos fora do alfabeto: </span><span class="si">{</span><span class="s1">', '</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">invalidos</span><span class="p">)</span><span class="si">}</span><span class="s2">."</span>
+        <span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_frequencias</span><span class="p">(</span>
+    <span class="n">coluna</span><span class="p">:</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">],</span> <span class="n">alfabeto</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">pseudocount</span><span class="p">:</span> <span class="nb">float</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">float</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Probabilidades de cada símbolo numa coluna, com pseudocontagem."""</span>
+    <span class="n">total</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">coluna</span><span class="p">)</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">alfabeto</span><span class="p">)</span> <span class="o">*</span> <span class="n">pseudocount</span>
+    <span class="k">return</span> <span class="p">{</span><span class="n">b</span><span class="p">:</span> <span class="p">(</span><span class="n">coluna</span><span class="o">.</span><span class="n">count</span><span class="p">(</span><span class="n">b</span><span class="p">)</span> <span class="o">+</span> <span class="n">pseudocount</span><span class="p">)</span> <span class="o">/</span> <span class="n">total</span> <span class="k">for</span> <span class="n">b</span> <span class="ow">in</span> <span class="n">alfabeto</span><span class="p">}</span>
+
+
+<div class="viewcode-block" id="PWM">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.PWM">[documentos]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">PWM</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Matriz de pesos de posição (*Position Weight Matrix*).</span>
+
+<span class="sd">    Cada coluna guarda a probabilidade de cada símbolo, calculada como</span>
+<span class="sd">    ``(contagem + pseudocontagem) / (n + len(alfabeto) * pseudocontagem)``.</span>
+
+<span class="sd">    Attributes:</span>
+<span class="sd">        seqs (List[str]): Sequências do motivo, em maiúsculas.</span>
+<span class="sd">        pseudocount (float): Pseudocontagem usada.</span>
+<span class="sd">        alfabeto (str): Símbolos possíveis.</span>
+<span class="sd">        pwm (List[Dict[str, float]]): Uma probabilidade por símbolo e por</span>
+<span class="sd">            coluna.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seqs (Sequence[str]): Sequências alinhadas do motivo, todas com o</span>
+<span class="sd">            mesmo tamanho.</span>
+<span class="sd">        pseudocount (float): Pseudocontagem (finita, &gt;= 0). Default: 1.</span>
+<span class="sd">        alfabeto (str): Símbolos possíveis. Default: ``"ACGT"``.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seqs`` não for lista/tuplo de strings ou a</span>
+<span class="sd">            pseudocontagem não for um número.</span>
+<span class="sd">        ValueError: Se ``seqs`` for vazia, tiver tamanhos diferentes ou</span>
+<span class="sd">            símbolos fora do alfabeto, se o alfabeto for vazio ou repetir</span>
+<span class="sd">            símbolos, ou se a pseudocontagem for negativa ou não finita.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; p = PWM(["ACGT", "ACCG", "ACCT", "ACGT", "CGAT"])</span>
+<span class="sd">        &gt;&gt;&gt; len(p)</span>
+<span class="sd">        4</span>
+<span class="sd">        &gt;&gt;&gt; round(p.prob_seq("ACGT"), 6)</span>
+<span class="sd">        0.057156</span>
+<span class="sd">    """</span>
+
+    <span class="n">_TOLERANCIA_ABSOLUTA</span> <span class="o">=</span> <span class="mf">0.0</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">seqs</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span>
+        <span class="n">pseudocount</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span>
+        <span class="n">alfabeto</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"ACGT"</span><span class="p">,</span>
+    <span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">alfabeto</span> <span class="o">=</span> <span class="n">_validar_alfabeto</span><span class="p">(</span><span class="n">alfabeto</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">pseudocount</span> <span class="o">=</span> <span class="n">_validar_pseudocount</span><span class="p">(</span><span class="n">pseudocount</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">seqs</span> <span class="o">=</span> <span class="n">_validar_motivos</span><span class="p">(</span><span class="n">seqs</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">alfabeto</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">pwm</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="n">_frequencias</span><span class="p">(</span><span class="n">coluna</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">alfabeto</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">pseudocount</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">coluna</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="o">*</span><span class="bp">self</span><span class="o">.</span><span class="n">seqs</span><span class="p">)</span>
+        <span class="p">]</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__len__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Tamanho do motivo (número de colunas)."""</span>
+        <span class="k">return</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">pwm</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__repr__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Representação: a matriz de probabilidades."""</span>
+        <span class="k">return</span> <span class="nb">str</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">pwm</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_preparar</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">seq</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="n">minimo</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">exato</span><span class="p">:</span> <span class="nb">bool</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Valida uma sequência a avaliar e devolve-a em maiúsculas."""</span>
+        <span class="n">texto</span> <span class="o">=</span> <span class="n">_texto_nao_vazio</span><span class="p">(</span><span class="n">seq</span><span class="p">,</span> <span class="s2">"A sequência"</span><span class="p">)</span>
+        <span class="n">_validar_simbolos</span><span class="p">(</span><span class="n">texto</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">alfabeto</span><span class="p">,</span> <span class="s2">"A sequência"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">exato</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">texto</span><span class="p">)</span> <span class="o">!=</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"A sequência tem </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">texto</span><span class="p">)</span><span class="si">}</span><span class="s2"> símbolos; o motivo tem "</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="si">}</span><span class="s2">."</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">texto</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">minimo</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"A sequência tem </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">texto</span><span class="p">)</span><span class="si">}</span><span class="s2"> símbolos, menos do que o "</span>
+                <span class="sa">f</span><span class="s2">"motivo (</span><span class="si">{</span><span class="n">minimo</span><span class="si">}</span><span class="s2">)."</span>
+            <span class="p">)</span>
+        <span class="k">return</span> <span class="n">texto</span>
+
+<div class="viewcode-block" id="PWM.prob_seq">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.PWM.prob_seq">[documentos]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">prob_seq</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Probabilidade de uma sequência segundo o motivo.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            seq (str): Sequência com o mesmo tamanho que o motivo.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            float: Produto das probabilidades de cada posição.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            TypeError: Se ``seq`` não for uma string.</span>
+<span class="sd">            ValueError: Se ``seq`` for vazia, tiver tamanho diferente do</span>
+<span class="sd">                motivo ou símbolos fora do alfabeto.</span>
+
+<span class="sd">        Example:</span>
+<span class="sd">            &gt;&gt;&gt; p = PWM(["AC", "AG"])</span>
+<span class="sd">            &gt;&gt;&gt; round(p.prob_seq("AC"), 4)</span>
+<span class="sd">            0.1667</span>
+<span class="sd">        """</span>
+        <span class="n">texto</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_preparar</span><span class="p">(</span><span class="n">seq</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="p">),</span> <span class="kc">True</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">math</span><span class="o">.</span><span class="n">prod</span><span class="p">(</span><span class="n">col</span><span class="p">[</span><span class="n">s</span><span class="p">]</span> <span class="k">for</span> <span class="n">s</span><span class="p">,</span> <span class="n">col</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">texto</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">pwm</span><span class="p">))</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_valor</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">subsequencia</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Valor usado para ordenar subsequências (aqui, a probabilidade)."""</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">prob_seq</span><span class="p">(</span><span class="n">subsequencia</span><span class="p">)</span>
+
+<div class="viewcode-block" id="PWM.posicoes_mais_provaveis">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.PWM.posicoes_mais_provaveis">[documentos]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">posicoes_mais_provaveis</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Posições das subsequências de maior valor numa sequência.</span>
+
+<span class="sd">        As subsequências têm o tamanho do motivo. Valores iguais, na</span>
+<span class="sd">        prática, comparam-se com :func:`math.isclose`, para que erros de</span>
+<span class="sd">        arredondamento não separem empates verdadeiros.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            seq (str): Sequência com pelo menos o tamanho do motivo.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            List[int]: Posições iniciais (a partir de 0), por ordem.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            TypeError: Se ``seq`` não for uma string.</span>
+<span class="sd">            ValueError: Se ``seq`` for mais curta do que o motivo, vazia ou</span>
+<span class="sd">                tiver símbolos fora do alfabeto.</span>
+
+<span class="sd">        Example:</span>
+<span class="sd">            &gt;&gt;&gt; p = PWM(["AC", "AC", "GC"])</span>
+<span class="sd">            &gt;&gt;&gt; p.posicoes_mais_provaveis("TTACGC")</span>
+<span class="sd">            [2]</span>
+<span class="sd">        """</span>
+        <span class="n">texto</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_preparar</span><span class="p">(</span><span class="n">seq</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="p">),</span> <span class="kc">False</span><span class="p">)</span>
+        <span class="n">tamanho</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span>
+        <span class="n">valores</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_valor</span><span class="p">(</span><span class="n">texto</span><span class="p">[</span><span class="n">i</span><span class="p">:</span><span class="n">i</span> <span class="o">+</span> <span class="n">tamanho</span><span class="p">])</span>
+            <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">texto</span><span class="p">)</span> <span class="o">-</span> <span class="n">tamanho</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="p">]</span>
+        <span class="n">melhor</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">valores</span><span class="p">)</span>
+        <span class="k">return</span> <span class="p">[</span>
+            <span class="n">i</span> <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">valores</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">math</span><span class="o">.</span><span class="n">isclose</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="n">melhor</span><span class="p">,</span> <span class="n">rel_tol</span><span class="o">=</span><span class="n">_TOLERANCIA_RELATIVA</span><span class="p">,</span>
+                            <span class="n">abs_tol</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_TOLERANCIA_ABSOLUTA</span><span class="p">)</span>
+        <span class="p">]</span></div>
+
+
+<div class="viewcode-block" id="PWM.seq_mais_provavel">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.PWM.seq_mais_provavel">[documentos]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">seq_mais_provavel</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Subsequências mais prováveis de uma sequência.</span>
+
+<span class="sd">        Devolve todas as que empatam no valor máximo (como nas aulas), pela</span>
+<span class="sd">        ordem em que aparecem, incluindo repetições em posições diferentes.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            seq (str): Sequência com pelo menos o tamanho do motivo.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            List[str]: Subsequências de maior probabilidade.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            TypeError: Se ``seq`` não for uma string.</span>
+<span class="sd">            ValueError: Se ``seq`` for mais curta do que o motivo, vazia ou</span>
+<span class="sd">                tiver símbolos fora do alfabeto.</span>
+
+<span class="sd">        Example:</span>
+<span class="sd">            &gt;&gt;&gt; p = PWM(["ACGT", "ACCG", "ACCT", "ACGT", "CGAT"])</span>
+<span class="sd">            &gt;&gt;&gt; p.seq_mais_provavel("ACATACAGTACA")</span>
+<span class="sd">            ['ACAT']</span>
+<span class="sd">        """</span>
+        <span class="n">texto</span> <span class="o">=</span> <span class="n">_como_texto</span><span class="p">(</span><span class="n">seq</span><span class="p">,</span> <span class="s2">"A sequência"</span><span class="p">)</span>
+        <span class="n">tamanho</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span>
+        <span class="n">posicoes</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">posicoes_mais_provaveis</span><span class="p">(</span><span class="n">texto</span><span class="p">)</span>
+        <span class="k">return</span> <span class="p">[</span><span class="n">texto</span><span class="p">[</span><span class="n">i</span><span class="p">:</span><span class="n">i</span> <span class="o">+</span> <span class="n">tamanho</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">posicoes</span><span class="p">]</span></div>
+</div>
+
+
+
+<div class="viewcode-block" id="PSSM">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.PSSM">[documentos]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">PSSM</span><span class="p">(</span><span class="n">PWM</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Matriz de pontuação de posição (*Position-Specific Scoring Matrix*).</span>
+
+<span class="sd">    Cada entrada é o logaritmo de razão de probabilidades</span>
+<span class="sd">    ``log2(p / fundo)``, com fundo uniforme ``1 / len(alfabeto)``.</span>
+
+<span class="sd">    A pseudocontagem e o alfabeto são **herdados** quando a origem é um</span>
+<span class="sd">    :class:`PWM`, a menos que se indiquem explicitamente.</span>
+
+<span class="sd">    Attributes:</span>
+<span class="sd">        pssm (List[Dict[str, float]]): Pontuação por símbolo e por coluna.</span>
+<span class="sd">        pwm (List[Dict[str, float]]): Probabilidades (herdado de</span>
+<span class="sd">            :class:`PWM`).</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        origem (Union[PWM, Sequence[str]]): Um :class:`PWM` ou as</span>
+<span class="sd">            sequências do motivo.</span>
+<span class="sd">        pseudocount (Optional[float]): Pseudocontagem (&gt; 0). Se ``None``,</span>
+<span class="sd">            herda a do :class:`PWM` ou usa 1.</span>
+<span class="sd">        alfabeto (Optional[str]): Símbolos possíveis. Se ``None``, herda o</span>
+<span class="sd">            do :class:`PWM` ou usa ``"ACGT"``.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se a origem ou a pseudocontagem tiverem tipo inválido.</span>
+<span class="sd">        ValueError: Se a pseudocontagem for zero ou negativa (o logaritmo</span>
+<span class="sd">            de probabilidades nulas não existe), ou por qualquer razão</span>
+<span class="sd">            descrita em :class:`PWM`.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; p = PWM(["AT", "AT", "AC"], pseudocount=0.5)</span>
+<span class="sd">        &gt;&gt;&gt; PSSM(p).pseudocount</span>
+<span class="sd">        0.5</span>
+<span class="sd">        &gt;&gt;&gt; round(PSSM(p).score_seq("AT"), 4)</span>
+<span class="sd">        2.4854</span>
+<span class="sd">    """</span>
+
+    <span class="n">_TOLERANCIA_ABSOLUTA</span> <span class="o">=</span> <span class="mf">1e-12</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">origem</span><span class="p">,</span>
+        <span class="n">pseudocount</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">alfabeto</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="p">):</span>
+        <span class="n">seqs</span><span class="p">,</span> <span class="n">pseudocount</span><span class="p">,</span> <span class="n">alfabeto</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_resolver_origem</span><span class="p">(</span>
+            <span class="n">origem</span><span class="p">,</span> <span class="n">pseudocount</span><span class="p">,</span> <span class="n">alfabeto</span>
+        <span class="p">)</span>
+        <span class="k">if</span> <span class="n">_validar_pseudocount</span><span class="p">(</span><span class="n">pseudocount</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"A pseudocontagem de uma PSSM deve ser positiva."</span><span class="p">)</span>
+        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">seqs</span><span class="p">,</span> <span class="n">pseudocount</span><span class="p">,</span> <span class="n">alfabeto</span><span class="p">)</span>
+        <span class="n">fundo</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">/</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">alfabeto</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">pssm</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="p">{</span><span class="n">b</span><span class="p">:</span> <span class="n">math</span><span class="o">.</span><span class="n">log2</span><span class="p">(</span><span class="n">p</span> <span class="o">/</span> <span class="n">fundo</span><span class="p">)</span> <span class="k">for</span> <span class="n">b</span><span class="p">,</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">coluna</span><span class="o">.</span><span class="n">items</span><span class="p">()}</span>
+            <span class="k">for</span> <span class="n">coluna</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">pwm</span>
+        <span class="p">]</span>
+
+    <span class="nd">@staticmethod</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_resolver_origem</span><span class="p">(</span><span class="n">origem</span><span class="p">,</span> <span class="n">pseudocount</span><span class="p">,</span> <span class="n">alfabeto</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Obtém sequências, pseudocontagem e alfabeto (herdados do PWM)."""</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">origem</span><span class="p">,</span> <span class="n">PWM</span><span class="p">):</span>
+            <span class="n">pseudocount</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="n">origem</span><span class="o">.</span><span class="n">pseudocount</span> <span class="k">if</span> <span class="n">pseudocount</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">pseudocount</span>
+            <span class="p">)</span>
+            <span class="n">alfabeto</span> <span class="o">=</span> <span class="n">origem</span><span class="o">.</span><span class="n">alfabeto</span> <span class="k">if</span> <span class="n">alfabeto</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">alfabeto</span>
+            <span class="k">return</span> <span class="n">origem</span><span class="o">.</span><span class="n">seqs</span><span class="p">,</span> <span class="n">pseudocount</span><span class="p">,</span> <span class="n">alfabeto</span>
+        <span class="n">pseudocount</span> <span class="o">=</span> <span class="mi">1</span> <span class="k">if</span> <span class="n">pseudocount</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">pseudocount</span>
+        <span class="k">return</span> <span class="n">origem</span><span class="p">,</span> <span class="n">pseudocount</span><span class="p">,</span> <span class="s2">"ACGT"</span> <span class="k">if</span> <span class="n">alfabeto</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">alfabeto</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__repr__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Representação: a matriz de pontuações."""</span>
+        <span class="k">return</span> <span class="nb">str</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">pssm</span><span class="p">)</span>
+
+<div class="viewcode-block" id="PSSM.score_seq">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.PSSM.score_seq">[documentos]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">score_seq</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Pontuação de uma sequência (soma das pontuações por posição).</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            seq (str): Sequência com o mesmo tamanho que o motivo.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            float: Pontuação log-odds em bits.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            TypeError: Se ``seq`` não for uma string.</span>
+<span class="sd">            ValueError: Se ``seq`` for vazia, tiver tamanho diferente do</span>
+<span class="sd">                motivo ou símbolos fora do alfabeto.</span>
+
+<span class="sd">        Example:</span>
+<span class="sd">            &gt;&gt;&gt; p = PSSM(["ATTG", "ATCG", "ATTC", "ACTC"])</span>
+<span class="sd">            &gt;&gt;&gt; round(p.score_seq("ATTG"), 4)</span>
+<span class="sd">            3.9069</span>
+<span class="sd">        """</span>
+        <span class="n">texto</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_preparar</span><span class="p">(</span><span class="n">seq</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="p">),</span> <span class="kc">True</span><span class="p">)</span>
+        <span class="k">return</span> <span class="nb">sum</span><span class="p">(</span><span class="n">col</span><span class="p">[</span><span class="n">s</span><span class="p">]</span> <span class="k">for</span> <span class="n">s</span><span class="p">,</span> <span class="n">col</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">texto</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">pssm</span><span class="p">))</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_valor</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">subsequencia</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Valor usado para ordenar subsequências (aqui, a pontuação)."""</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">score_seq</span><span class="p">(</span><span class="n">subsequencia</span><span class="p">)</span></div>
+
+
+
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="c1"># Funções ao estilo das aulas (envolvem as classes PWM e PSSM)</span>
+<span class="c1"># ---------------------------------------------------------------------------</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_exigir_perfil</span><span class="p">(</span><span class="n">perfil</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">PWM</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Exige um :class:`PWM` (ou :class:`PSSM`) e devolve-o."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">perfil</span><span class="p">,</span> <span class="n">PWM</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"pwm deve ser um PWM ou PSSM, não </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">perfil</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">."</span>
+        <span class="p">)</span>
+    <span class="k">return</span> <span class="n">perfil</span>
+
+
+<div class="viewcode-block" id="pwm">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.pwm">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">pwm</span><span class="p">(</span>
+    <span class="n">seqs</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span> <span class="n">pseudocount</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span> <span class="n">alfabeto</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"ACGT"</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">PWM</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Constrói um :class:`PWM` (função ao estilo das aulas).</span>
+
+<span class="sd">    Equivale a ``PWM(seqs, pseudocount, alfabeto)``.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seqs (Sequence[str]): Sequências alinhadas do motivo, todas com o</span>
+<span class="sd">            mesmo tamanho.</span>
+<span class="sd">        pseudocount (float): Pseudocontagem (&gt;= 0). Default: 1.</span>
+<span class="sd">        alfabeto (str): Símbolos possíveis. Default: ``"ACGT"``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        PWM: Matriz de pesos de posição.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seqs`` não for lista/tuplo de strings ou a</span>
+<span class="sd">            pseudocontagem não for um número.</span>
+<span class="sd">        ValueError: Ver :class:`PWM`.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; P = pwm(["ATTG", "ATCG", "ATTC", "ACTC"], pseudocount=0.5)</span>
+<span class="sd">        &gt;&gt;&gt; round(P.pwm[0]["A"], 2)</span>
+<span class="sd">        0.75</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">PWM</span><span class="p">(</span><span class="n">seqs</span><span class="p">,</span> <span class="n">pseudocount</span><span class="p">,</span> <span class="n">alfabeto</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="prob_seq">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.prob_seq">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">prob_seq</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">pwm</span><span class="p">:</span> <span class="n">PWM</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Probabilidade de uma sequência ser gerada por um perfil.</span>
+
+<span class="sd">    Equivale a ``pwm.prob_seq(seq)``; o parâmetro chama-se ``pwm`` como</span>
+<span class="sd">    nas aulas (``prob_seq("ATTG", pwm=P)``).</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq (str): Sequência com o mesmo tamanho que o motivo.</span>
+<span class="sd">        pwm (PWM): Perfil (um :class:`PWM` ou um :class:`PSSM`).</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        float: Produto das probabilidades de cada posição.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seq`` não for uma string ou ``pwm`` não for um</span>
+<span class="sd">            perfil.</span>
+<span class="sd">        ValueError: Se ``seq`` for vazia, tiver tamanho diferente do motivo</span>
+<span class="sd">            ou símbolos fora do alfabeto.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; P = pwm(["AC", "AG"])</span>
+<span class="sd">        &gt;&gt;&gt; round(prob_seq("AC", pwm=P), 4)</span>
+<span class="sd">        0.1667</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">_exigir_perfil</span><span class="p">(</span><span class="n">pwm</span><span class="p">)</span><span class="o">.</span><span class="n">prob_seq</span><span class="p">(</span><span class="n">seq</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="seq_mais_provavel">
+<a class="viewcode-back" href="../../api.html#bioinf.motifs.seq_mais_provavel">[documentos]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">seq_mais_provavel</span><span class="p">(</span><span class="n">seq</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">pwm</span><span class="p">:</span> <span class="n">PWM</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Subsequências mais prováveis de uma sequência segundo um perfil.</span>
+
+<span class="sd">    Equivale a ``pwm.seq_mais_provavel(seq)``; devolve todas as que</span>
+<span class="sd">    empatam no valor máximo (num :class:`PSSM`, a pontuação).</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        seq (str): Sequência com pelo menos o tamanho do motivo.</span>
+<span class="sd">        pwm (PWM): Perfil (um :class:`PWM` ou um :class:`PSSM`).</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        List[str]: Subsequências de maior valor, pela ordem de aparição.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        TypeError: Se ``seq`` não for uma string ou ``pwm`` não for um</span>
+<span class="sd">            perfil.</span>
+<span class="sd">        ValueError: Se ``seq`` for mais curta do que o motivo, vazia ou</span>
+<span class="sd">            tiver símbolos fora do alfabeto.</span>
+
+<span class="sd">    Example:</span>
+<span class="sd">        &gt;&gt;&gt; P = pwm(["ATTG", "ATCG", "ATTC", "ACTC"], pseudocount=0.5)</span>
+<span class="sd">        &gt;&gt;&gt; seq_mais_provavel("ACCGTGA", pwm=P)</span>
+<span class="sd">        ['ACCG']</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">_exigir_perfil</span><span class="p">(</span><span class="n">pwm</span><span class="p">)</span><span class="o">.</span><span class="n">seq_mais_provavel</span><span class="p">(</span><span class="n">seq</span><span class="p">)</span></div>
+
+</pre></div>
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+<h1 class="logo"><a href="../../index.html">bioinf</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="../../search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Ir" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Navegação</h3>
+<p class="caption" role="heading"><span class="caption-text">Conteúdo</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../instalacao.html">Instalação</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../tutorial.html">Tutorial</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../api.html">Referência da API</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="../../index.html">Documentation overview</a><ul>
+  <li><a href="../index.html">Código do módulo</a><ul>
+  </ul></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2026, Grupo 15 - AASB 2026/2027.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+    </div>
+
+    
+
+    
+  </body>
+</html>

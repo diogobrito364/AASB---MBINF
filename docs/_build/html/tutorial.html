@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+
+<html lang="pt-PT" data-content_root="./">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Tutorial &#8212; Documentação bioinf 0.5.0</title>
+    <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=5ecbeea2" />
+    <link rel="stylesheet" type="text/css" href="_static/basic.css?v=b08954a9" />
+    <link rel="stylesheet" type="text/css" href="_static/alabaster.css?v=27fed22d" />
+    <script src="_static/documentation_options.js?v=a27c2831"></script>
+    <script src="_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="_static/translations.js?v=72787d97"></script>
+    <link rel="index" title="Índice" href="genindex.html" />
+    <link rel="search" title="Pesquisar" href="search.html" />
+    <link rel="next" title="Referência da API" href="api.html" />
+    <link rel="prev" title="Instalação" href="instalacao.html" />
+   
+  <link rel="stylesheet" href="_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <section id="tutorial">
+<h1>Tutorial<a class="headerlink" href="#tutorial" title="Link to this heading">¶</a></h1>
+<p>Os exemplos abaixo são executados automaticamente com <code class="docutils literal notranslate"><span class="pre">make</span> <span class="pre">doctest</span></code>.</p>
+<section id="sequencias">
+<h2>Sequências<a class="headerlink" href="#sequencias" title="Link to this heading">¶</a></h2>
+<div class="highlight-pycon notranslate"><div class="highlight"><pre><span></span><span class="gp">&gt;&gt;&gt; </span><span class="kn">from</span><span class="w"> </span><span class="nn">bioinf.sequencias</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<span class="gp">... </span>    <span class="n">validar_dna</span><span class="p">,</span> <span class="n">complemento_reverso</span><span class="p">,</span> <span class="n">percentagem_gc</span><span class="p">,</span>
+<span class="gp">... </span>    <span class="n">traduzir</span><span class="p">,</span> <span class="n">encontrar_proteinas</span><span class="p">)</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">validar_dna</span><span class="p">(</span><span class="s2">"ATGC"</span><span class="p">)</span>
+<span class="go">True</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">complemento_reverso</span><span class="p">(</span><span class="s2">"ACGGT"</span><span class="p">)</span>
+<span class="go">'ACCGT'</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">percentagem_gc</span><span class="p">(</span><span class="s2">"ATGC"</span><span class="p">)</span>
+<span class="go">50.0</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">traduzir</span><span class="p">(</span><span class="s2">"ATGGCCTAA"</span><span class="p">)</span>
+<span class="go">'MA_'</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">encontrar_proteinas</span><span class="p">(</span><span class="s2">"ATGAAATAG"</span><span class="p">)</span>
+<span class="go">['MK']</span>
+</pre></div>
+</div>
+<p>Todas as funções aceitam maiúsculas e minúsculas, devolvem maiúsculas e
+levantam <code class="docutils literal notranslate"><span class="pre">TypeError</span></code> (tipo errado) ou <code class="docutils literal notranslate"><span class="pre">ValueError</span></code> (símbolos inválidos).
+O codão de paragem é representado por <code class="docutils literal notranslate"><span class="pre">_</span></code>.</p>
+</section>
+<section id="matrizes-e-alinhamento">
+<h2>Matrizes e alinhamento<a class="headerlink" href="#matrizes-e-alinhamento" title="Link to this heading">¶</a></h2>
+<p>As matrizes de substituição são dicionários de dicionários;
+<code class="xref py py-data docutils literal notranslate"><span class="pre">bioinf.matrizes.blosum62</span></code> e <code class="xref py py-data docutils literal notranslate"><span class="pre">bioinf.matrizes.pam250</span></code> vêm
+incluídas. A penalização de gap é um
+parâmetro (por omissão, <code class="docutils literal notranslate"><span class="pre">-8</span></code>) e não faz parte da matriz.</p>
+<div class="highlight-pycon notranslate"><div class="highlight"><pre><span></span><span class="gp">&gt;&gt;&gt; </span><span class="kn">from</span><span class="w"> </span><span class="nn">bioinf.matrizes</span><span class="w"> </span><span class="kn">import</span> <span class="n">blosum62</span><span class="p">,</span> <span class="n">pam250</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="kn">from</span><span class="w"> </span><span class="nn">bioinf.alinhamento</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<span class="gp">... </span>    <span class="n">alinhamento_global</span><span class="p">,</span> <span class="n">alinhamento_local</span><span class="p">,</span>
+<span class="gp">... </span>    <span class="n">alinhamento_multiplo</span><span class="p">,</span> <span class="n">consenso</span><span class="p">,</span> <span class="n">DotPlot</span><span class="p">)</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">alinhamento_global</span><span class="p">(</span><span class="s2">"HEAG"</span><span class="p">,</span> <span class="s2">"HAG"</span><span class="p">,</span> <span class="n">blosum62</span><span class="p">)</span>
+<span class="go">('HEAG', 'H-AG', 10)</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">alinhamento_global</span><span class="p">(</span><span class="s2">"HEAG"</span><span class="p">,</span> <span class="s2">"HAG"</span><span class="p">,</span> <span class="n">pam250</span><span class="p">)</span>
+<span class="go">('HEAG', 'H-AG', 5)</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">alinhamento_local</span><span class="p">(</span><span class="s2">"HGWAG"</span><span class="p">,</span> <span class="s2">"PHSWG"</span><span class="p">,</span> <span class="n">blosum62</span><span class="p">)</span>
+<span class="go">('HGWA', 'HSWG', 19)</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">alinhamento_multiplo</span><span class="p">([</span><span class="s2">"HEAG"</span><span class="p">,</span> <span class="s2">"HAG"</span><span class="p">,</span> <span class="s2">"HEG"</span><span class="p">],</span> <span class="n">blosum62</span><span class="p">)</span>
+<span class="go">['HEAG', 'H-AG', 'HE-G']</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">consenso</span><span class="p">([</span><span class="s2">"HEAG"</span><span class="p">,</span> <span class="s2">"H-AG"</span><span class="p">,</span> <span class="s2">"HE-G"</span><span class="p">])</span>
+<span class="go">'HEAG'</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">DotPlot</span><span class="p">(</span><span class="s2">"AT"</span><span class="p">,</span> <span class="s2">"TA"</span><span class="p">)</span><span class="o">.</span><span class="n">mat</span>
+<span class="go">[[False, True], [True, False]]</span>
+</pre></div>
+</div>
+<p>Para visualizar uma matriz de pontos com janela e rigor (<em>stringency</em>):</p>
+<div class="highlight-pycon notranslate"><div class="highlight"><pre><span></span><span class="gp">&gt;&gt;&gt; </span><span class="nb">print</span><span class="p">(</span><span class="n">DotPlot</span><span class="p">(</span><span class="s2">"ATTAA"</span><span class="p">,</span> <span class="s2">"ATTAA"</span><span class="p">,</span> <span class="n">janela</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">rigor</span><span class="o">=</span><span class="mi">2</span><span class="p">))</span>
+</pre></div>
+</div>
+</section>
+<section id="motivos-e-padroes">
+<h2>Motivos e padrões<a class="headerlink" href="#motivos-e-padroes" title="Link to this heading">¶</a></h2>
+<p>As posições são índices a partir de 0 e as ocorrências podem sobrepor-se.</p>
+<div class="highlight-pycon notranslate"><div class="highlight"><pre><span></span><span class="gp">&gt;&gt;&gt; </span><span class="kn">from</span><span class="w"> </span><span class="nn">bioinf.motifs</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<span class="gp">... </span>    <span class="n">procurar_padrao</span><span class="p">,</span> <span class="n">procurar_regex</span><span class="p">,</span> <span class="n">PROSITE2re</span><span class="p">,</span> <span class="n">fragmentar</span><span class="p">,</span> <span class="n">ENZIMAS</span><span class="p">,</span>
+<span class="gp">... </span>    <span class="n">PWM</span><span class="p">,</span> <span class="n">PSSM</span><span class="p">,</span> <span class="n">pwm</span><span class="p">,</span> <span class="n">prob_seq</span><span class="p">,</span> <span class="n">seq_mais_provavel</span><span class="p">)</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">procurar_padrao</span><span class="p">(</span><span class="s2">"AATTGATT"</span><span class="p">,</span> <span class="s2">"RATT"</span><span class="p">)</span>
+<span class="go">[(0, 'AATT'), (4, 'GATT')]</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">procurar_regex</span><span class="p">(</span><span class="s2">"AT GC"</span><span class="p">,</span> <span class="sa">r</span><span class="s2">"\s"</span><span class="p">)</span>
+<span class="go">[(2, ' ')]</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">procurar_regex</span><span class="p">(</span><span class="s2">"atg"</span><span class="p">,</span> <span class="s2">"(?i)atg"</span><span class="p">)</span>
+<span class="go">[(0, 'ATG')]</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">PROSITE2re</span><span class="p">(</span><span class="s2">"N-</span><span class="si">{P}</span><span class="s2">-[ST]-</span><span class="si">{P}</span><span class="s2">."</span><span class="p">)</span>
+<span class="go">'N[^P][ST][^P]'</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">fragmentar</span><span class="p">(</span><span class="s2">"AAGAATTCAAGAATTCTT"</span><span class="p">,</span> <span class="n">ENZIMAS</span><span class="p">[</span><span class="s2">"EcoRI"</span><span class="p">])</span>
+<span class="go">['AAG', 'AATTCAAG', 'AATTCTT']</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">perfil</span> <span class="o">=</span> <span class="n">PWM</span><span class="p">([</span><span class="s2">"ACGT"</span><span class="p">,</span> <span class="s2">"ACCG"</span><span class="p">,</span> <span class="s2">"ACCT"</span><span class="p">,</span> <span class="s2">"ACGT"</span><span class="p">,</span> <span class="s2">"CGAT"</span><span class="p">])</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">perfil</span><span class="o">.</span><span class="n">seq_mais_provavel</span><span class="p">(</span><span class="s2">"ACATACAGTACA"</span><span class="p">)</span>
+<span class="go">['ACAT']</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="nb">round</span><span class="p">(</span><span class="n">PSSM</span><span class="p">(</span><span class="n">perfil</span><span class="p">)</span><span class="o">.</span><span class="n">score_seq</span><span class="p">(</span><span class="s2">"ACCT"</span><span class="p">),</span> <span class="mi">4</span><span class="p">)</span>
+<span class="go">3.871</span>
+</pre></div>
+</div>
+<p>A <a class="reference internal" href="api.html#bioinf.motifs.PSSM" title="bioinf.motifs.PSSM"><code class="xref py py-class docutils literal notranslate"><span class="pre">PSSM</span></code></a> herda a pseudocontagem e o alfabeto do
+<a class="reference internal" href="api.html#bioinf.motifs.PWM" title="bioinf.motifs.PWM"><code class="xref py py-class docutils literal notranslate"><span class="pre">PWM</span></code></a> de origem, e o fundo (<em>background</em>) é uniforme.</p>
+<p>As funções <a class="reference internal" href="api.html#bioinf.motifs.pwm" title="bioinf.motifs.pwm"><code class="xref py py-func docutils literal notranslate"><span class="pre">pwm()</span></code></a>, <a class="reference internal" href="api.html#bioinf.motifs.prob_seq" title="bioinf.motifs.prob_seq"><code class="xref py py-func docutils literal notranslate"><span class="pre">prob_seq()</span></code></a> e
+<a class="reference internal" href="api.html#bioinf.motifs.seq_mais_provavel" title="bioinf.motifs.seq_mais_provavel"><code class="xref py py-func docutils literal notranslate"><span class="pre">seq_mais_provavel()</span></code></a> seguem a assinatura das aulas:</p>
+<div class="highlight-pycon notranslate"><div class="highlight"><pre><span></span><span class="gp">&gt;&gt;&gt; </span><span class="n">P</span> <span class="o">=</span> <span class="n">pwm</span><span class="p">([</span><span class="s2">"ATTG"</span><span class="p">,</span> <span class="s2">"ATCG"</span><span class="p">,</span> <span class="s2">"ATTC"</span><span class="p">,</span> <span class="s2">"ACTC"</span><span class="p">],</span> <span class="n">pseudocount</span><span class="o">=</span><span class="mf">0.5</span><span class="p">)</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">seq_mais_provavel</span><span class="p">(</span><span class="s2">"ACCGTGA"</span><span class="p">,</span> <span class="n">pwm</span><span class="o">=</span><span class="n">P</span><span class="p">)</span>
+<span class="go">['ACCG']</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="nb">round</span><span class="p">(</span><span class="n">prob_seq</span><span class="p">(</span><span class="s2">"ACCG"</span><span class="p">,</span> <span class="n">pwm</span><span class="o">=</span><span class="n">P</span><span class="p">),</span> <span class="mi">6</span><span class="p">)</span>
+<span class="go">0.019531</span>
+</pre></div>
+</div>
+<p>A expressão regular de <a class="reference internal" href="api.html#bioinf.motifs.procurar_regex" title="bioinf.motifs.procurar_regex"><code class="xref py py-func docutils literal notranslate"><span class="pre">procurar_regex()</span></code></a> <strong>não</strong> é
+convertida para maiúsculas (só a sequência), pelo que escapes como <code class="docutils literal notranslate"><span class="pre">\d</span></code> e
+flags como <code class="docutils literal notranslate"><span class="pre">(?i)</span></code> funcionam.</p>
+</section>
+<section id="analise-filogenetica">
+<h2>Análise filogenética<a class="headerlink" href="#analise-filogenetica" title="Link to this heading">¶</a></h2>
+<p>A matriz de distâncias usa a distância de edição por omissão. O
+<a class="reference internal" href="api.html#bioinf.filogenia.upgma" title="bioinf.filogenia.upgma"><code class="xref py py-func docutils literal notranslate"><span class="pre">upgma()</span></code></a> pondera a distância entre clusters pelo
+número de folhas de cada um e devolve uma
+<a class="reference internal" href="api.html#bioinf.filogenia.Arvore" title="bioinf.filogenia.Arvore"><code class="xref py py-class docutils literal notranslate"><span class="pre">Arvore</span></code></a> com alturas. Com <code class="docutils literal notranslate"><span class="pre">ponderado=False</span></code> usa a
+média simples (WPGMA) do slide 22: no exemplo das aulas a raiz fica a 3.0625
+em vez de 3.25, com a mesma topologia.</p>
+<div class="highlight-pycon notranslate"><div class="highlight"><pre><span></span><span class="gp">&gt;&gt;&gt; </span><span class="kn">from</span><span class="w"> </span><span class="nn">bioinf.filogenia</span><span class="w"> </span><span class="kn">import</span> <span class="n">matriz_distancias</span><span class="p">,</span> <span class="n">upgma</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">seqs</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"s1"</span><span class="p">:</span> <span class="s2">"CCGTCTACGG"</span><span class="p">,</span> <span class="s2">"s2"</span><span class="p">:</span> <span class="s2">"CCGATCTAGG"</span><span class="p">,</span> <span class="s2">"s3"</span><span class="p">:</span> <span class="s2">"CCTCATGTAG"</span><span class="p">,</span>
+<span class="gp">... </span>        <span class="s2">"s4"</span><span class="p">:</span> <span class="s2">"TCTAAGGAAG"</span><span class="p">,</span> <span class="s2">"s5"</span><span class="p">:</span> <span class="s2">"ATAAGGGAAG"</span><span class="p">}</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">arvore</span> <span class="o">=</span> <span class="n">upgma</span><span class="p">(</span><span class="n">matriz_distancias</span><span class="p">(</span><span class="n">seqs</span><span class="p">))</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">arvore</span><span class="o">.</span><span class="n">newick</span><span class="p">()</span>
+<span class="go">'((s4:1.5,s5:1.5):1.75,(s3:2.25,(s1:1,s2:1):1.25):1);'</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">arvore</span><span class="o">.</span><span class="n">alturas_internas</span><span class="p">()</span>
+<span class="go">[1.0, 1.5, 2.25, 3.25]</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">arvore</span><span class="o">.</span><span class="n">folhas</span><span class="p">()</span>
+<span class="go">['s4', 's5', 's3', 's1', 's2']</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">arvore</span><span class="o">.</span><span class="n">distancia</span><span class="p">(</span><span class="s2">"s1"</span><span class="p">,</span> <span class="s2">"s3"</span><span class="p">)</span>
+<span class="go">4.5</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="p">[</span><span class="n">no</span><span class="o">.</span><span class="n">nome</span> <span class="k">for</span> <span class="n">no</span> <span class="ow">in</span> <span class="n">arvore</span><span class="o">.</span><span class="n">caminho</span><span class="p">(</span><span class="s2">"s1"</span><span class="p">,</span> <span class="s2">"s3"</span><span class="p">)]</span>
+<span class="go">['s1', None, None, 's3']</span>
+<span class="gp">&gt;&gt;&gt; </span><span class="n">upgma</span><span class="p">(</span><span class="n">matriz_distancias</span><span class="p">(</span><span class="n">seqs</span><span class="p">),</span> <span class="n">ponderado</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span><span class="o">.</span><span class="n">alturas_internas</span><span class="p">()</span>
+<span class="go">[1.0, 1.5, 2.25, 3.0625]</span>
+</pre></div>
+</div>
+</section>
+</section>
+
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+<h1 class="logo"><a href="index.html">bioinf</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Ir" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Navegação</h3>
+<p class="caption" role="heading"><span class="caption-text">Conteúdo</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="instalacao.html">Instalação</a></li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Tutorial</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#sequencias">Sequências</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#matrizes-e-alinhamento">Matrizes e alinhamento</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#motivos-e-padroes">Motivos e padrões</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#analise-filogenetica">Análise filogenética</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="api.html">Referência da API</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="index.html">Documentation overview</a><ul>
+      <li>Previous: <a href="instalacao.html" title="capítulo anterior">Instalação</a></li>
+      <li>Next: <a href="api.html" title="próximo capítulo">Referência da API</a></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2026, Grupo 15 - AASB 2026/2027.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+      |
+      <a href="_sources/tutorial.rst.txt"
+          rel="nofollow">Page source</a>
+    </div>
+
+    
+
+    
+  </body>
+</html>
