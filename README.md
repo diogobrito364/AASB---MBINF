@@ -16,6 +16,8 @@ bioinf_portfolio/
 │   ├── source/             # Ficheiros fonte do Sphinx (conf.py e .rst)
 │   ├── build/html/         # Documentação HTML gerada pelo Sphinx
 │   └── htmlcov/            # Relatório HTML de cobertura (coverage.py)
+├── exemplo/
+│   ├── Demostração.ipynb 
 ├── radon_cc.json           # Relatório Radon de complexidade ciclomática
 ├── radon_mi.json           # Relatório Radon de manutenibilidade
 ├── requirements.txt
