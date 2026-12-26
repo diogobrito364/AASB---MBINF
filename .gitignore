@@ -5,7 +5,7 @@ __pycache__/
 *.so
 *.egg-info/
 dist/
-build/
+/build/
 
 # Ambientes virtuais
 .venv/
@@ -17,12 +17,7 @@ env/
 .coverage
 .coverage.*
 coverage.xml
-htmlcov/
-docs/htmlcov/
 relatorio_testes.html
-
-# Documentação gerada pelo Sphinx
-docs/_build/
 
 # Logs e ficheiros temporários
 *.log
