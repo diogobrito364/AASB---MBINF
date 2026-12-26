@@ -20,7 +20,7 @@ from bioinf.filogenia import (
     upgma,
 )
 from bioinf.matrizes import blosum62
-from bioinf.sequencias import sequencia_aleatoria
+from bioinf.alinhamento import sequencia_aleatoria
 
 SEQS_AULA = {
     "s1": "CCGTCTACGG",

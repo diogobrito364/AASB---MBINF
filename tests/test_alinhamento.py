@@ -17,7 +17,7 @@ from bioinf.alinhamento import (
 )
 from bioinf.matrizes import (
     BLOSUM62, MATRIZ_DNA, PAM250, blosum62, criar_matriz_simples)
-from bioinf.sequencias import sequencia_aleatoria
+from bioinf.alinhamento import sequencia_aleatoria
 
 AMINOACIDOS = "ACDEFGHIKLMNPQRSTVWY"
 
@@ -268,6 +268,14 @@ class TestAlinhamentoGlobal(unittest.TestCase):
         assimetrica = {"A": {"A": 1, "C": 0}, "C": {"A": 3, "C": 1}}
         with self.assertRaises(ValueError):
             alinhamento_global("A", "C", assimetrica)
+
+    def test_sequencia_aleatoria_invalidas(self):
+        with self.assertRaises(TypeError):
+            sequencia_aleatoria(True)       # ou 3.5
+        with self.assertRaises(ValueError):
+            sequencia_aleatoria(-1)
+        with self.assertRaises(ValueError):
+            sequencia_aleatoria(5, alfabeto="")
 
 
 class TestAlinhamentoComPam250(unittest.TestCase):

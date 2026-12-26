@@ -27,6 +27,7 @@ Convenções:
 """
 
 import math
+import random
 from collections import Counter
 from typing import Callable, List, Optional, Sequence, Tuple
 
@@ -584,3 +585,42 @@ def alinhamento_multiplo(
     for seq in normalizadas[1:]:
         alinhado = _adicionar_sequencia(alinhado, seq, matriz_subst, gap)
     return alinhado
+
+# ---------------------------------------------------------------------------
+# Geração
+# ---------------------------------------------------------------------------
+
+def sequencia_aleatoria(
+    tamanho: int,
+    alfabeto: str = "ACGT",
+    semente: Optional[int] = None,
+) -> str:
+    """Gera uma sequência aleatória.
+
+    Args:
+        tamanho (int): Número de símbolos (>= 0).
+        alfabeto (str): Símbolos possíveis. Default: ``"ACGT"``.
+        semente (Optional[int]): Semente para resultados reprodutíveis.
+            Default: ``None`` (sem semente).
+
+    Returns:
+        str: Sequência com ``tamanho`` símbolos retirados de ``alfabeto``.
+
+    Raises:
+        TypeError: Se ``tamanho`` não for um inteiro.
+        ValueError: Se ``tamanho`` for negativo ou ``alfabeto`` vazio.
+
+    Example:
+        >>> len(sequencia_aleatoria(12, semente=1))
+        12
+        >>> a = sequencia_aleatoria(5, semente=7)
+        >>> a == sequencia_aleatoria(5, semente=7)
+        True
+    """
+    if isinstance(tamanho, bool) or not isinstance(tamanho, int):
+        raise TypeError("O tamanho deve ser um inteiro.")
+    if tamanho < 0:
+        raise ValueError("O tamanho não pode ser negativo.")
+    if not alfabeto:
+        raise ValueError("O alfabeto não pode ser vazio.")
+    return "".join(random.Random(semente).choices(alfabeto, k=tamanho))
