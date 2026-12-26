@@ -38,7 +38,7 @@ bioinf_portfolio/
 python -m pip install -r requirements.txt
 ```
 
-## Exemplos Rápidos
+## Exemplos 
 
 ```python
 from bioinf.Sequences import DNA_SEQ
@@ -57,15 +57,18 @@ from bioinf.filogenia import (
     upgma,
     arvore_de_sequencias,
 )
+```
 
 # Sequências biológicas
+```python
 dna = DNA_SEQ("ATGGCCATTTAA")
 print(dna.reverse_complement())  # TTAAATGGCCAT
 print(dna.gc_content())          # 33.33
 rna = dna.transcribe()           # RNA_SEQ('AUGGCCAUUUAA')
 print(rna.translate())           # PROTEIN_SEQ('MAI*')
-
+```
 # Motifs, restrição e perfis
+```python
 print(procurar_padrao("AATTTAGTTGAC", "WTT"))      # [(1, 'ATT'), (2, 'TTT')]
 print(fragmentar_dna("TAAGACTGAAT", "G^AMTV"))     # ['TAAG', 'ACTGAAT']
 
@@ -74,20 +77,23 @@ print(round(pwm.prob_seq("ATTG"), 4))              # 0.1063
 
 pssm = PSSM(["AA", "AA", "AA", "CT"], pseudocount=1)
 print(pssm.seq_mais_provavel("GTAA"))              # ['AA']
-
+```
 # Matrizes de substituição
+```python
 print(blosum62["W"]["W"])                          # 11
 simples = criar_matriz_simples("AC", 2, -1)
 print(simples["A"]["C"])                           # -1
-
+```
 # Alinhamento de sequências
+```python
 print(matriz_pontos("AT", "TA"))                   # [[False, True], [True, False]]
 print(alinhamento_global("HEAG", "HAG", blosum62)) # ('HEAG', 'H-AG', 10)
 print(alinhamento_local("WWHEAGWW", "AAHEAGAA", blosum62))  # ('HEAG', 'HEAG', 23)
 print(consenso(["ACGT", "ACGA", "ACCA"]))          # ACGA
 print(alinhamento_multiplo(["HEAG", "HAG"], blosum62))      # ['HEAG', 'H-AG']
-
+```
 # Análise filogenética
+```python
 print(distancia_edicao("CCGTCTACGG", "CCGATCTAGG"))  # 2
 D = matriz_distancias({"a": "ACGT", "b": "ACCT", "c": "AGGT"})
 print(upgma(D).newick())
