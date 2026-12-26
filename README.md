@@ -2,19 +2,19 @@
 
 Biblioteca Python desenvolvida no âmbito da unidade curricular de **Algoritmos para Análise de Sequências Biológicas (AASB)** (EEUM, 2026/2027).
 
-Atualmente inclui os módulos validados para manipulação de sequências biológicas e procura de motifs, padrões e perfis.
+Inclui módulos validados para manipulação de sequências biológicas, procura de motifs, padrões e perfis, matrizes de substituição, alinhamento de sequências e análise filogenética.
 
 ## Estrutura do Projeto
 
 ```text
 bioinf_portfolio/
 ├── bioinf/
-│   └── <modulo>.py        
+│   └── <modulo>.py
 ├── tests/
 │   └── test_<modulo>.py
 ├── docs/
 │   ├── source/             # Ficheiros fonte do Sphinx (conf.py e .rst)
-│   ├── build/html/        # Documentação HTML gerada pelo Sphinx
+│   ├── build/html/         # Documentação HTML gerada pelo Sphinx
 │   └── htmlcov/            # Relatório HTML de cobertura (coverage.py)
 ├── radon_cc.json           # Relatório Radon de complexidade ciclomática
 ├── radon_mi.json           # Relatório Radon de manutenibilidade
@@ -109,6 +109,7 @@ Executar os testes unitários (`pytest`) e gerar o relatório de cobertura em `d
 python -m pytest --cov=bioinf --cov-context=test --cov-report=term-missing
 python -m coverage html --show-contexts -d docs/htmlcov
 ```
+Para abrir o relatório de cobertura no browser (no Windows PowerShell: start docs\htmlcov\index.html).
 
 ## Análise de Qualidade (Radon)
 
