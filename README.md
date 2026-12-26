@@ -109,7 +109,7 @@ Executar os testes unitários (`pytest`) e gerar o relatório de cobertura em `d
 python -m pytest --cov=bioinf --cov-context=test --cov-report=term-missing
 python -m coverage html --show-contexts -d docs/htmlcov
 ```
-Para abrir o relatório de cobertura no browser (no Windows PowerShell: start docs\htmlcov\index.html).
+Para abrir o relatório de cobertura no browser (no Windows PowerShell: `start docs\htmlcov\index.html`).
 
 ## Análise de Qualidade (Radon)
 
