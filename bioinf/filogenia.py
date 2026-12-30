@@ -1,27 +1,4 @@
 """Análise filogenética: distâncias, árvores binárias e UPGMA.
-
-O módulo reúne:
-
-* **Distâncias entre sequências**: distância de edição
-  (:func:`distancia_edicao`) e distância derivada do alinhamento global
-  (:func:`distancia_alinhamento`), e a matriz de distâncias
-  (:func:`matriz_distancias`).
-* **Árvore binária enraizada** (:class:`Arvore`), com altura, folhas,
-  formato Newick e caminho/distância entre folhas.
-* **UPGMA** (:func:`upgma`), com a distância entre clusters ponderada pelo
-  número de folhas de cada um, e a variante **WPGMA** (média simples, como
-  no slide 22 das aulas) com ``ponderado=False``.
-
-Convenções:
-
-* Os nomes das sequências (folhas) não podem ser vazios nem conter
-  espaços ou os caracteres ``( ) , : ; [ ] '``, reservados pelo Newick.
-* As sequências são convertidas para maiúsculas e não podem ser vazias.
-* Uma matriz de distâncias é um dicionário de dicionários simétrico
-  ``D[a][b]``, com valores finitos e não negativos; a diagonal pode faltar
-  ou ser 0.
-* Num nó interno criado por :func:`upgma`, a altura é metade da distância
-  a que os clusters se fundem; as folhas têm altura 0.
 """
 
 import math
